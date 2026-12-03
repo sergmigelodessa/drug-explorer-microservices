@@ -34,14 +34,17 @@ Keep the services in this repository initially, with independent CI/CD workflows
 - `src/DrugExplorer.Indexing.Api` accepts indexing jobs and publishes them via a SQL-backed outbox.
 - `src/DrugExplorer.Indexing.Worker` consumes Azure Service Bus jobs and indexes local SQL data with Ollama and Qdrant.
 - `src/DrugExplorer.Indexing.Shared` stores job state and messaging infrastructure; `scripts/indexing-jobs.sql` creates its local SQL table.
-- The indexing worker currently references the sibling `DrugExplorer` backend projects; this is a transitional dependency.
+- `src/DrugExplorer.Indexing.Core` owns the chunking/embedding pipeline independently of the monolith (no reference to `DrugExplorer.Application`/`Domain`); it also contains `VerificationReportBuilder`, which compares the SQL-derived expected chunk count against Qdrant, inspects a sample of stored vectors for malformed/mis-dimensioned embeddings, and runs sample similarity queries.
+- `src/DrugExplorer.Indexing.VerificationReport` is a CLI tool that builds and prints the verification report (`dotnet run --project src/DrugExplorer.Indexing.VerificationReport`, or `-- --json` for machine-readable output); it exits non-zero when the report finds a mismatch, malformed embeddings, or dimension problems.
+- The indexing worker still references the sibling `DrugExplorer.Persistence` project to read the shared `Drugs` table; this is a transitional dependency until Drug Catalog ownership moves out in Phase 2.
+- The `DrugIngested` contract is published by the monolith (not by this repository): `DrugExplorer.Persistence`'s `MedicamentRepo` writes a transactional outbox row when a drug is inserted (OpenFDA seeding), and `DrugExplorer.Infrastructure.Messaging.DrugIngestedOutboxPublisher` drains it into Service Bus when `ServiceBus:ConnectionString`/`ServiceBus:DrugIngestedQueueName` are configured. No service in either repository consumes it yet.
 - `tests/DrugExplorer.Contracts.Tests` verifies contract serialization without contacting Azure.
 - `tests/DrugExplorer.Providers.Ollama.Tests` verifies the Ollama HTTP mappings with a local stub handler.
-- `tests/DrugExplorer.Providers.Qdrant.Tests` verifies Qdrant index and search HTTP mappings with a local stub handler.
+- `tests/DrugExplorer.Providers.Qdrant.Tests` verifies Qdrant index, search, and vector-health-inspection HTTP mappings with a local stub handler.
 - `tests/DrugExplorer.Providers.DependencyInjection.Tests` verifies provider selection and registration.
 - `tests/DrugExplorer.Indexing.Api.Tests` verifies outbox publication and retries without Azure.
 - `tests/DrugExplorer.Indexing.Worker.Tests` verifies message handling with local test doubles.
-- `tests/DrugExplorer.Indexing.Core.Tests` verifies indexing, deduplication and failure handling.
+- `tests/DrugExplorer.Indexing.Core.Tests` verifies indexing, deduplication, failure handling, and the verification report's SQL/Qdrant comparison.
 
 ## Local provider configuration
 

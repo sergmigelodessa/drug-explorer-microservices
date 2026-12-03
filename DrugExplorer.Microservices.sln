@@ -45,6 +45,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Core"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Core.Tests", "tests\DrugExplorer.Indexing.Core.Tests\DrugExplorer.Indexing.Core.Tests.csproj", "{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.VerificationReport", "src\DrugExplorer.Indexing.VerificationReport\DrugExplorer.Indexing.VerificationReport.csproj", "{3C5E68BD-90F9-4C76-A696-085A128E25FE}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -283,6 +285,18 @@ Global
 		{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808}.Release|x64.Build.0 = Release|Any CPU
 		{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808}.Release|x86.ActiveCfg = Release|Any CPU
 		{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808}.Release|x86.Build.0 = Release|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Debug|x64.Build.0 = Debug|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Debug|x86.Build.0 = Debug|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x64.ActiveCfg = Release|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x64.Build.0 = Release|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x86.ActiveCfg = Release|Any CPU
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -304,5 +318,6 @@ Global
 		{B32167D0-5DD4-4423-8EC7-25BF36410896} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{D8B8325C-C8A3-421F-B248-DE40111A0150} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{3C5E68BD-90F9-4C76-A696-085A128E25FE} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

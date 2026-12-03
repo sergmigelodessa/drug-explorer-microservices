@@ -71,7 +71,7 @@
 | Подпункт плана | Статус | Детали |
 |---|---|---|
 | Извлечь ingestion/build-index в worker | ✅ | `src/DrugExplorer.Indexing.Worker` читает `Drugs`, эмбеддит через Ollama, пишет в Qdrant |
-| Сообщения `BuildIndexRequested`, `DrugIngested` | 🟡 | `BuildIndexRequested` используется в потоке API→Worker; `DrugIngested` определён в контрактах, но пока не публикуется ни одним продюсером |
+| Сообщения `BuildIndexRequested`, `DrugIngested` | ✅ | `BuildIndexRequested` используется в потоке API→Worker; `DrugIngested` публикуется монолитом через транзакционный outbox (`MedicamentRepo` → `DrugIngestedOutboxMessages` → `DrugIngestedOutboxPublisher`) при вставке препаратов (OpenFDA seeding, Процесс 1); пока без потребителя |
 | Идемпотентность | ✅ | Детерминированные Point ID в Qdrant + SQL application lock (`sp_getapplock`) сериализует построения одного job |
 | Retry с backoff | ✅ | Worker помечает job `RetryPending`, повторяет с увеличивающейся задержкой |
 | Dead-letter handling | ✅ | На 5-й доставке — `Failed` + сообщение уходит в DLQ; некорректные сообщения — сразу в DLQ |
@@ -80,19 +80,37 @@
 
 ### Что осталось (конкретные пробелы)
 
-1. **Временная зависимость от монолита** — `Indexing.Worker` подключает `Application`,
-   `Domain`, `Persistence` монолита как project reference и читает его же базу
-   (`doc-backend.md`, `README.md: "transitional dependency"`). Нужно:
-   - вынести логику чанкинга (`DrugChunks.BuildPointId`, извлечение секций лейбла) в
-     `DrugExplorer.Indexing.Core` как самостоятельную реализацию без ссылки на монолит;
-   - определить собственную точку владения данными `Drugs` для worker (копия/реплика
-     либо чтение через API каталога, когда он появится в Фазе 2).
-2. **`DrugIngested` не публикуется** — событие определено, но в коде нет продюсера
-   (монолит должен публиковать его при ingestion, сейчас этого нет). Нужно добавить
-   публикацию из `DrugKnowledgeIngestionService` монолита либо, что правильнее по
-   границам, перенести ingestion в сервис каталога раньше, чем в плане.
+1. **Временная зависимость от монолита** — `Indexing.Worker` подключает `Persistence`
+   монолита (а через него транзитивно `Application`/`Domain`) как project reference и
+   читает его же базу (`doc-backend.md`, `README.md: "transitional dependency"`). Статус:
+   - ✅ Логика чанкинга (`DrugChunks.BuildPointId`, извлечение секций лейбла,
+     `DrugChunkType`) вынесена в `DrugExplorer.Indexing.Core` как самостоятельная
+     копия без ссылки на монолит (`IDrugRecordRepository`/`DrugRecord` заменили
+     `IMedicamentRepository`/`Drug` из `Application`/`Domain`); `Indexing.Core.csproj`
+     больше не ссылается на `DrugExplorer.Application`.
+   - ❌ Собственная точка владения данными `Drugs` для worker ещё не определена —
+     `DrugRecordRepository` в `Indexing.Worker` по-прежнему читает `DrugExplorerDbContext`
+     монолита напрямую (через `Persistence`); это осознанно отложено до появления
+     Drug Catalog API в Фазе 2.
+2. **`DrugIngested` публикуется без потребителя** — закрыто для продюсера: монолитный
+   `MedicamentRepo.InsertAsync`/`AddRangeAsync` (вызывается из `MedicamentSeedService`,
+   т.е. из Процесса 1 "OpenFDA → SQL", а не из `DrugKnowledgeIngestionService` — это
+   отдельный legacy-механизм ingestion во время поиска) в той же `SaveChangesAsync`
+   пишет строку в `DrugIngestedOutboxMessages`; фоновый `DrugIngestedOutboxPublisher`
+   (`DrugExplorer.Infrastructure.Messaging`) публикует `DrugIngested` в Service Bus и
+   помечает строку опубликованной. Публикация включается только если заданы
+   `ServiceBus:ConnectionString`/`ServiceBus:DrugIngestedQueueName`; без них события
+   просто копятся в outbox. Осталось: ни один сервис пока не потребляет `DrugIngested`
+   (естественный потребитель — Процесс 2/Indexing.Worker, чтобы переходить на
+   событийный, а не только ручной/HTTP-триггер переиндексации — see Фаза 2).
 3. **Нет verification-отчёта** (пункт из `qdrant-migration.md`, чекбокс не закрыт):
    сверка количества SQL vs Qdrant, некорректные embeddings, пример similarity-запросов.
+   — ✅ закрыто: `VerificationReportBuilder` (`DrugExplorer.Indexing.Core`) сравнивает
+   ожидаемое количество чанков из SQL с количеством точек в Qdrant (`IVectorStore.CountAsync`),
+   выборочно проверяет векторы через `IVectorIndexInspector`/`QdrantVectorIndexInspector`
+   (malformed embeddings, несовпадение размерности) и прогоняет несколько эталонных
+   similarity-запросов; `DrugExplorer.Indexing.VerificationReport` — CLI, печатающий
+   отчёт (текст или `--json`) и возвращающий ненулевой код выхода при расхождении.
 4. **Нет автоматического replay DLQ** — после устранения причины сбоя сейчас нужно
    вручную создавать новый job; нужен хотя бы один эндпоинт/скрипт повторного запуска.
 5. **Нет аутентификации** на `Indexing.Api` — по дизайну "только localhost", но перед
@@ -107,12 +125,23 @@
 
 ### Задачи Фазы 1 (в порядке приоритета)
 
-1. Выделить чанкинг/эмбеддинг-пайплайн из монолита в `Indexing.Core` без ссылок на
-   `DrugExplorer.Application`/`Persistence` — закрывает главный технический долг фазы.
-2. Добавить публикацию `DrugIngested` при создании/обновлении препарата (источник —
-   пока монолит, до выделения Drug Catalog в Фазе 2).
-3. Реализовать verification-отчёт (SQL count vs Qdrant count, sample similarity) как
-   отдельный эндпоинт или CLI-скрипт.
+1. ✅ Выделить чанкинг/эмбеддинг-пайплайн из монолита в `Indexing.Core` без ссылок на
+   `DrugExplorer.Application`/`Domain` — закрыто: `Indexing.Core` содержит собственные
+   `DrugRecord`, `DrugChunkType`, `DrugChunks`, `IDrugRecordRepository`; реализация
+   репозитория (`DrugRecordRepository`, читающий `DrugExplorerDbContext` монолита)
+   осталась в `Indexing.Worker` как явная транзитная зависимость до Фазы 2.
+2. ✅ Добавить публикацию `DrugIngested` при создании/обновлении препарата — закрыто:
+   `MedicamentRepo` (монолит) пишет outbox-строку в той же транзакции, что и вставку
+   `Drug`; `DrugIngestedOutboxPublisher` (монолит, `Infrastructure.Messaging`) публикует
+   событие в Service Bus, когда он сконфигурирован. Осталось на будущее (не блокирует
+   закрытие этой задачи): ни один сервис ещё не потребляет `DrugIngested` — это станет
+   актуальным, когда Indexing.Worker сможет переходить на событийный триггер вместо
+   только ручного/HTTP запуска, и/или при выделении Drug Catalog в Фазе 2.
+3. ✅ Реализовать verification-отчёт (SQL count vs Qdrant count, sample similarity) как
+   отдельный эндпоинт или CLI-скрипт — закрыто как CLI-инструмент
+   (`DrugExplorer.Indexing.VerificationReport`), чтобы не добавлять незащищённый HTTP-
+   эндпоинт на `Indexing.Api` (см. пункт 5 ниже про отсутствие аутентификации) и не
+   добавлять туда транзитную зависимость от монолита только ради диагностики.
 4. Добавить DLQ replay (вручную запускаемый, не обязательно автоматический).
 5. Добавить health checks и структурированное логирование с correlation ID.
 6. Написать integration-тесты: дублирование сообщений, недоступность SQL/Service Bus
@@ -126,7 +155,7 @@
 - [x] Повторная обработка одного и того же job не создаёт дублирующих точек в Qdrant.
 - [ ] Worker не содержит project reference на монолит.
 - [ ] `DrugIngested` публикуется и имеет хотя бы одного потребителя.
-- [ ] Есть verification-отчёт согласования SQL/Qdrant.
+- [x] Есть verification-отчёт согласования SQL/Qdrant.
 - [ ] Есть integration-тесты на retry/DLQ/cancellation.
 - [ ] Есть health checks и базовые метрики очереди.
 

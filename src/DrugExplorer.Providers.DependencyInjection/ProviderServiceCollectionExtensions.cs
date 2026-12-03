@@ -80,6 +80,13 @@ public static class ProviderServiceCollectionExtensions
             var options = serviceProvider.GetRequiredService<IOptions<QdrantOptions>>().Value;
             return new QdrantVectorIndexWriter(httpClient, options);
         });
+        services.AddTransient<IVectorIndexInspector>(serviceProvider =>
+        {
+            var httpClient = serviceProvider.GetRequiredService<IHttpClientFactory>()
+                .CreateClient("DrugExplorer.Qdrant");
+            var options = serviceProvider.GetRequiredService<IOptions<QdrantOptions>>().Value;
+            return new QdrantVectorIndexInspector(httpClient, options);
+        });
         services.AddTransient<IEmbeddingService>(serviceProvider =>
         {
             var httpClient = serviceProvider.GetRequiredService<IHttpClientFactory>()

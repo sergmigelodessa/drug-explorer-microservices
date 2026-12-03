@@ -32,6 +32,7 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 - Implemented: versioned `BuildIndexRequested` and `DrugIngested` contracts; provider abstractions; Ollama embedding/chat adapters; Qdrant index writing, counting, and search.
 - Implemented: configuration-based DI selection through `Providers:VectorStore` and `Providers:Ai`, currently supporting only `Qdrant` and `Ollama`.
 - Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker temporarily reuses projects and SQL data from the existing backend.
+- Implemented: a read-only verification report (`DrugExplorer.Indexing.VerificationReport` CLI, backed by `VerificationReportBuilder`) comparing SQL-derived chunk counts to Qdrant, sampling vectors for malformed/mis-dimensioned embeddings, and running sample similarity queries.
 - Not implemented yet: Azure AI Search/Azure OpenAI adapters, other service hosts, and automated Azure provisioning.
 - The full solution can be tested locally with `dotnet test .\DrugExplorer.Microservices.sln --no-restore`.
 
