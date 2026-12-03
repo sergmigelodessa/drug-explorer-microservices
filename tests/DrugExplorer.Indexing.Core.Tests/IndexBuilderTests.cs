@@ -1,7 +1,3 @@
-using DrugExplorer.Application.Interfaces;
-using DrugExplorer.Application.Services;
-using DrugExplorer.Domain.Entities;
-using DrugExplorer.Domain.Enums;
 using DrugExplorer.ProviderAbstractions.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using IEmbeddingService = DrugExplorer.ProviderAbstractions.Interfaces.IEmbeddingService;
@@ -16,8 +12,8 @@ public sealed class IndexBuilderTests
     public async Task ReusesExistingIdsAndDeduplicatesAcrossDrugs()
     {
         var drugs = new[] {
-            new Drug { GenericName = "Aspirin", BrandName = "Example", Purpose = "pain", Warnings = "warning" },
-            new Drug { GenericName = "aspirin", BrandName = "example", Purpose = "pain", Warnings = "warning" }
+            NewDrug(genericName: "Aspirin", brandName: "Example", purpose: "pain", warnings: "warning"),
+            NewDrug(genericName: "aspirin", brandName: "example", purpose: "pain", warnings: "warning")
         };
         var existingId = DrugChunks.BuildPointId("aspirin|example", DrugChunkType.Purpose);
         var writer = new FakeWriter { Existing = [existingId] };
@@ -35,7 +31,7 @@ public sealed class IndexBuilderTests
     [TestMethod]
     public async Task ChunkFailureFailsTheWholeBuildAfterOtherChunksAreProcessed()
     {
-        var drugs = new[] { new Drug { GenericName = "A", Purpose = "bad", Warnings = "good" } };
+        var drugs = new[] { NewDrug(genericName: "A", purpose: "bad", warnings: "good") };
         var writer = new FakeWriter();
         var builder = CreateBuilder(drugs, writer, new FakeEmbeddings { FailText = "bad" });
 
@@ -49,23 +45,25 @@ public sealed class IndexBuilderTests
     [TestMethod]
     public async Task CancellationIsNotReportedAsChunkFailure()
     {
-        var drugs = new[] { new Drug { GenericName = "A", Purpose = "text" } };
+        var drugs = new[] { NewDrug(genericName: "A", purpose: "text") };
         var builder = CreateBuilder(drugs, new FakeWriter(), new FakeEmbeddings { Cancel = true });
         await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => builder.BuildAsync());
     }
 
-    private static IndexBuilder CreateBuilder(Drug[] drugs, FakeWriter writer, FakeEmbeddings embeddings) =>
+    private static DrugRecord NewDrug(
+        string? genericName = null,
+        string? brandName = null,
+        string? purpose = null,
+        string? warnings = null) =>
+        new(Guid.NewGuid(), genericName, brandName, purpose, warnings, null, null, null, null, null, null);
+
+    private static IndexBuilder CreateBuilder(DrugRecord[] drugs, FakeWriter writer, FakeEmbeddings embeddings) =>
         new(new FakeRepository(drugs), embeddings, writer, NullLogger<IndexBuilder>.Instance);
 
-    private sealed class FakeRepository(Drug[] drugs) : IMedicamentRepository
+    private sealed class FakeRepository(DrugRecord[] drugs) : IDrugRecordRepository
     {
-        public Task<List<Drug>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default) =>
-            Task.FromResult(drugs.Skip(skip).Take(take).ToList());
-        public Task<Drug> InsertAsync(Drug drug, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Drug?> GetAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<HashSet<string>> GetExistingOpenFdaIdsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Dictionary<string, int>> GetGenericNameCountsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<int> AddRangeAsync(IEnumerable<Drug> drugs, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<DrugRecord>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DrugRecord>>(drugs.Skip(skip).Take(take).ToList());
     }
 
     private sealed class FakeEmbeddings : IEmbeddingService

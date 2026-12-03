@@ -1,7 +1,3 @@
-using DrugExplorer.Application.Interfaces;
-using DrugExplorer.Application.Services;
-using DrugExplorer.Domain.Entities;
-using DrugExplorer.Domain.Enums;
 using DrugExplorer.ProviderAbstractions.Interfaces;
 using DrugExplorer.ProviderAbstractions.Models;
 using Microsoft.Extensions.Logging;
@@ -24,7 +20,7 @@ public sealed class IndexBuildException(IndexBuildResult result)
 }
 
 public sealed class IndexBuilder(
-    IMedicamentRepository repository,
+    IDrugRecordRepository repository,
     IEmbeddingService embeddings,
     IVectorIndexWriter writer,
     ILogger<IndexBuilder> logger) : IIndexBuilder
@@ -45,7 +41,7 @@ public sealed class IndexBuilder(
             if (page.Count == 0) break;
             scanned += page.Count;
 
-            var pending = new List<(Guid Id, string DrugKey, Drug Drug, DrugChunkType ChunkType, string Text)>();
+            var pending = new List<(Guid Id, string DrugKey, DrugRecord Drug, DrugChunkType ChunkType, string Text)>();
             foreach (var drug in page)
             {
                 var drugKey = DrugChunks.BuildDrugKey(drug.GenericName, drug.BrandName);

@@ -1,10 +1,8 @@
 using Azure.Messaging.ServiceBus;
-using DrugExplorer.Application.Interfaces;
 using DrugExplorer.Indexing.Core;
 using DrugExplorer.Indexing.Shared;
 using DrugExplorer.Indexing.Worker;
 using DrugExplorer.Persistence;
-using DrugExplorer.Persistence.Repositories;
 using DrugExplorer.Providers.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 
@@ -30,7 +28,7 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<ServiceBusClient>().Cr
         MaxAutoLockRenewalDuration = TimeSpan.FromHours(24)
     }));
 builder.Services.AddDbContext<DrugExplorerDbContext>(options => options.UseSqlServer(sql));
-builder.Services.AddScoped<IMedicamentRepository, MedicamentRepo>();
+builder.Services.AddScoped<IDrugRecordRepository, DrugRecordRepository>();
 builder.Services.AddScoped<IIndexBuilder, IndexBuilder>();
 builder.Services.AddDrugExplorerProviders(builder.Configuration);
 builder.Services.AddHostedService<IndexingWorker>();
