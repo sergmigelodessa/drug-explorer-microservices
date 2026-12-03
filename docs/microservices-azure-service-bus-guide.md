@@ -4,710 +4,240 @@
 
 The local development and test profile uses Qdrant and Ollama. They are local-only and must not be deployed to Azure. The Azure runtime target is Azure AI Search for vector search/indexing and Azure OpenAI Service for embeddings and chat. In this repository, the provider-neutral interfaces are `IEmbeddingService`, `IChatCompletionService`, `IVectorStore`, and `IVectorIndexWriter`.
 
-The repository currently implements the local Ollama and Qdrant adapters and configuration-based DI selection for those providers only. Azure adapters, Service Bus publishers/consumers, and service hosts are not implemented yet. This guide's service and Azure provider code is illustrative target guidance, not current repository code; Azure adapter names in examples describe planned implementations, not existing classes.
+This guide is split in two parts:
 
-Run tests locally only. Use local Qdrant/Ollama for local provider integration tests and local fakes/mocks for Azure adapter tests; the test suite must not require live Azure services.
+- **Part 1** documents the Service Bus usage that is actually implemented today (Phase 1 — asynchronous indexing). Names, types, and configuration keys here match the code in `src/DrugExplorer.Indexing.Api`, `src/DrugExplorer.Indexing.Worker`, `src/DrugExplorer.Indexing.Shared`, and `src/DrugExplorer.Contracts`.
+- **Part 2** sketches the fan-out messaging planned for later phases (Analytics, Phase 4 of [microservices-architecture-plan.md](microservices-architecture-plan.md)). It is illustrative target guidance, not implemented yet; treat class and topic names there as a proposal, not a contract.
 
-## Part 1: Shared Interfaces and Models
-
-### 1.1 Event Publisher Interface
-
-```
-// DrugExplorer.Shared/Events/IEventPublisher.cs
-
-using System;
-using System.Threading.Tasks;
-
-namespace DrugExplorer.Shared.Events;
-
-public interface IEventPublisher
-{
-    Task PublishAsync<T>(ServiceBusEvent<T> @event, string topicName) where T : class;
-    Task PublishAsync(string message, string topicName);
-}
-
-public class ServiceBusEvent<T> where T : class
-{
-    public string EventId { get; set; } = Guid.NewGuid().ToString();
-    public string EventType { get; set; }
-    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
-    public string CorrelationId { get; set; } = Guid.NewGuid().ToString();
-    public string UserId { get; set; }
-    public T Data { get; set; }
-}
-```
-
-### 1.2 Event Listener Interface
-
-```
-// DrugExplorer.Shared/Events/IEventListener.cs
-
-using System;
-using System.Threading.Tasks;
-
-namespace DrugExplorer.Shared.Events;
-
-public interface IEventListener
-{
-    Task HandleEventAsync(string eventType, string messageBody);
-}
-
-public interface IEventHandler<T> where T : class
-{
-    string EventType { get; }
-    Task HandleAsync(ServiceBusEvent<T> @event);
-}
-```
+See [local indexing](local-indexing.md) for the full operational runbook and [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md) for phase status. Run tests locally only. Use local Qdrant/Ollama for local provider integration tests and local fakes/mocks for Azure adapter tests; the test suite must not require live Azure services.
 
 ---
 
-## Part 2: Azure Service Bus Publisher and Listener
+## Part 1: Implemented today — queue-based indexing commands (Phase 1)
 
-### 2.1 Service Bus Event Publisher
+### 1.1 Why a queue, not a topic
 
-```
-// DrugExplorer.Shared/Events/ServiceBusEventPublisher.cs
+`BuildIndexRequested` has exactly one consumer group (`DrugExplorer.Indexing.Worker`) competing for messages. Per the plan's rule — *"use topics with independent subscriptions when multiple consumers need the same event; use queues for work handled by one competing-consumer group"* — this is a **queue**, not a topic. The queue name is `index-builds` (no sessions).
 
-using Azure.Messaging.ServiceBus;
-using Microsoft.Extensions.Logging;
-using System;
-using System.Text.Json;
-using System.Threading.Tasks;
+### 1.2 Contracts
 
-namespace DrugExplorer.Shared.Events;
+Both messages live in `DrugExplorer.Contracts.Indexing` and are plain records with a schema version, a stable message ID, and a correlation ID:
 
-public class ServiceBusEventPublisher : IEventPublisher
+```csharp
+// src/DrugExplorer.Contracts/Indexing/BuildIndexRequested.cs
+public sealed record BuildIndexRequested
 {
-    private readonly ServiceBusClient _serviceBusClient;
-    private readonly ILogger<ServiceBusEventPublisher> _logger;
+    public const int CurrentSchemaVersion = 1;
+    public required Guid MessageId { get; init; }
+    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
+    public required Guid CorrelationId { get; init; }
+    public required Guid JobId { get; init; }
+    public required DateTimeOffset RequestedAtUtc { get; init; }
+    public string? DrugKey { get; init; }
+}
+```
 
-    public ServiceBusEventPublisher(
-        ServiceBusClient serviceBusClient,
-        ILogger<ServiceBusEventPublisher> logger)
-    {
-        _serviceBusClient = serviceBusClient;
-        _logger = logger;
-    }
+```csharp
+// src/DrugExplorer.Contracts/Indexing/DrugIngested.cs
+public sealed record DrugIngested
+{
+    public const int CurrentSchemaVersion = 1;
+    public required Guid MessageId { get; init; }
+    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
+    public required Guid CorrelationId { get; init; }
+    public required DateTimeOffset OccurredAtUtc { get; init; }
+    public required string DrugKey { get; init; }
+}
+```
 
-    public async Task PublishAsync<T>(ServiceBusEvent<T> @event, string topicName) where T : class
+> `DrugIngested` is defined and tested for serialization (`tests/DrugExplorer.Contracts.Tests`) but has no producer yet — see the Phase 1 gaps in [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md). When a producer is added, reuse the same queue-based, competing-consumer pattern below unless a second consumer group is introduced, in which case switch that message to a topic/subscription.
+
+### 1.3 Publishing: SQL outbox, not a generic event publisher
+
+`DrugExplorer.Indexing.Api` never calls Service Bus directly from the HTTP request. `POST /indexing/jobs` writes one row to SQL (`IndexJobStore`) and returns `202 Accepted`. A background `OutboxPublisher` reads unpublished jobs and sends them:
+
+```csharp
+// src/DrugExplorer.Indexing.Api/OutboxPublisher.cs (simplified)
+public sealed class OutboxPublisher(
+    IIndexJobOutbox jobs, ServiceBusSender sender, ILogger<OutboxPublisher> logger) : BackgroundService
+{
+    public async Task PublishPendingAsync(CancellationToken cancellationToken)
     {
-        try
+        foreach (var job in await jobs.GetUnpublishedAsync(cancellationToken))
         {
-            var sender = _serviceBusClient.CreateSender(topicName);
-            var messageBody = JsonSerializer.Serialize(@event);
-            var message = new ServiceBusMessage(messageBody)
+            var request = new BuildIndexRequested
             {
-                ContentType = "application/json",
-                CorrelationId = @event.CorrelationId,
-                MessageId = @event.EventId,
-                Subject = @event.EventType,
-                TimeToLive = TimeSpan.FromMinutes(5)
+                MessageId = job.MessageId,
+                CorrelationId = job.CorrelationId,
+                JobId = job.JobId,
+                RequestedAtUtc = job.RequestedAtUtc
             };
-
-            await sender.SendMessageAsync(message);
-
-            _logger.LogInformation(
-                "Event published: {EventType}, EventId: {EventId}, Topic: {Topic}",
-                @event.EventType, @event.EventId, topicName);
-
-            await sender.DisposeAsync();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Failed to publish event {EventType} to topic {Topic}",
-                @event.EventType, topicName);
-            throw;
-        }
-    }
-
-    public async Task PublishAsync(string message, string topicName)
-    {
-        try
-        {
-            var sender = _serviceBusClient.CreateSender(topicName);
-            var sbMessage = new ServiceBusMessage(message)
+            var message = new ServiceBusMessage(BinaryData.FromString(JsonSerializer.Serialize(request)))
             {
+                MessageId = job.MessageId.ToString(),
+                CorrelationId = job.CorrelationId.ToString(),
+                Subject = nameof(BuildIndexRequested),
                 ContentType = "application/json"
             };
-
-            await sender.SendMessageAsync(sbMessage);
-            await sender.DisposeAsync();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to publish message to topic {Topic}", topicName);
-            throw;
+            await sender.SendMessageAsync(message, cancellationToken);
+            await jobs.MarkPublishedAsync(job.JobId, cancellationToken);
         }
     }
 }
 ```
 
-### 2.2 Service Bus Event Listener
+If the API crashes between sending and marking the job published, the same `MessageId` may be sent again on the next pass — this is why consumers must be idempotent (1.5).
 
-```
-// DrugExplorer.Shared/Events/ServiceBusEventListener.cs
+### 1.4 Consuming: competing consumer with SQL application lock
 
-using Azure.Messaging.ServiceBus;
-using Microsoft.Extensions.Logging;
-using System;
-using System.Collections.Generic;
-using System.Text.Json;
-using System.Threading.Tasks;
+`DrugExplorer.Indexing.Worker` processes messages with a `ServiceBusProcessor` in `PeekLock` mode. Before running an index build it acquires a SQL application lock (`sp_getapplock`, resource `DrugExplorer.Indexing`) so that concurrent deliveries of the same or different jobs don't build the index twice at once:
 
-namespace DrugExplorer.Shared.Events;
-
-public class ServiceBusEventListener : IEventListener
+```csharp
+// src/DrugExplorer.Indexing.Worker/IndexingWorker.cs (simplified)
+internal async Task ProcessMessageAsync(ProcessMessageEventArgs args)
 {
-    private readonly ServiceBusClient _serviceBusClient;
-    private readonly ILogger<ServiceBusEventListener> _logger;
-    private readonly Dictionary<string, Func<string, Task>> _handlers = new();
+    var request = JsonSerializer.Deserialize<BuildIndexRequested>(args.Message.Body.ToString());
+    // ... validate SchemaVersion, MessageId, JobId, CorrelationId; dead-letter on mismatch ...
 
-    public ServiceBusEventListener(
-        ServiceBusClient serviceBusClient,
-        ILogger<ServiceBusEventListener> logger)
-    {
-        _serviceBusClient = serviceBusClient;
-        _logger = logger;
-    }
+    await using var lease = await indexingLock.AcquireAsync(cancellationToken); // sp_getapplock
+    var job = await jobs.GetAsync(request.JobId, cancellationToken);
+    if (job.Status == "Completed") { await args.CompleteMessageAsync(args.Message, cancellationToken); return; }
 
-    public void RegisterHandler(string eventType, Func<string, Task> handler)
-    {
-        _handlers[eventType] = handler;
-    }
-
-    public async Task HandleEventAsync(string eventType, string messageBody)
-    {
-        try
-        {
-            if (_handlers.TryGetValue(eventType, out var handler))
-            {
-                await handler(messageBody);
-                _logger.LogInformation("Event handled: {EventType}", eventType);
-            }
-            else
-            {
-                _logger.LogWarning("No handler registered for event type: {EventType}", eventType);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error handling event: {EventType}", eventType);
-            throw;
-        }
-    }
+    await jobs.MarkRunningAsync(job.JobId, cancellationToken);
+    var result = await indexBuilder.BuildAsync(cancellationToken); // chunk, embed, upsert to Qdrant
+    await jobs.MarkCompletedAsync(job.JobId, result.DrugsScanned, result.ChunksEmbedded,
+        result.ChunksSkippedExisting, result.ChunksFailed, cancellationToken);
+    await args.CompleteMessageAsync(args.Message, cancellationToken);
 }
 ```
 
-### 2.3 Service Bus Consumer Hosted Service
+Qdrant point IDs are deterministic (derived from `DrugKey` + `ChunkType`), so re-running the same build is safe even if a message is redelivered.
 
-```
-// DrugExplorer.Shared/Events/ServiceBusConsumerHostedService.cs
+### 1.5 Reliability: at-least-once, retry, dead-letter
 
-using Azure.Messaging.ServiceBus;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using System;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
+- Delivery is **at-least-once**, never exactly-once.
+- On failure the worker marks the job `RetryPending` and abandons the message with an increasing delay (`min(60, 2^DeliveryCount)` seconds).
+- On the 5th delivery attempt the job is marked `Failed` and the message is dead-lettered with reason `IndexingFailed`.
+- A structurally invalid message (wrong schema version, mismatched IDs, bad JSON) is dead-lettered immediately with reason `InvalidContract`, without retrying.
+- The message is completed only after the SQL job row is marked `Completed` — never before the database write succeeds.
+- There is currently no automated dead-letter replay; see the open gap in [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md#фаза-1--асинхронная-индексация-текущий-фокус).
 
-namespace DrugExplorer.Shared.Events;
+### 1.6 Configuration
 
-public class ServiceBusConsumerHostedService : BackgroundService
+Matches `src/DrugExplorer.Indexing.Api/appsettings.json` and `src/DrugExplorer.Indexing.Worker/appsettings.json`:
+
+```json
 {
-    private readonly ServiceBusClient _serviceBusClient;
-    private readonly IEventListener _eventListener;
-    private readonly string _topicName;
-    private readonly string _subscriptionName;
-    private readonly ILogger<ServiceBusConsumerHostedService> _logger;
-    private ServiceBusProcessor _processor;
-
-    public ServiceBusConsumerHostedService(
-        ServiceBusClient serviceBusClient,
-        IEventListener eventListener,
-        string topicName,
-        string subscriptionName,
-        ILogger<ServiceBusConsumerHostedService> logger)
-    {
-        _serviceBusClient = serviceBusClient;
-        _eventListener = eventListener;
-        _topicName = topicName;
-        _subscriptionName = subscriptionName;
-        _logger = logger;
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            var options = new ServiceBusProcessorOptions
-            {
-                MaxConcurrentCalls = 1,
-                AutoCompleteMessages = false,
-                ReceiveMode = ServiceBusReceiveMode.PeekLock
-            };
-
-            _processor = _serviceBusClient.CreateProcessor(
-                _topicName, _subscriptionName, options);
-
-            _processor.ProcessMessageAsync += MessageHandler;
-            _processor.ProcessErrorAsync += ErrorHandler;
-
-            await _processor.StartProcessingAsync(stoppingToken);
-            _logger.LogInformation(
-                "Service Bus consumer started for topic {TopicName}, subscription {SubscriptionName}",
-                _topicName, _subscriptionName);
-
-            await Task.Delay(Timeout.Infinite, stoppingToken);
-        }
-        catch (OperationCanceledException)
-        {
-            _logger.LogInformation("Service Bus consumer cancelled");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error in Service Bus consumer");
-            throw;
-        }
-    }
-
-    private async Task MessageHandler(ProcessMessageEventArgs args)
-    {
-        try
-        {
-            var messageBody = args.Message.Body.ToString();
-            var eventType = args.Message.Subject ?? "Unknown";
-
-            _logger.LogInformation("Processing message: {EventType}, MessageId: {MessageId}",
-                eventType, args.Message.MessageId);
-
-            await _eventListener.HandleEventAsync(eventType, messageBody);
-            await args.CompleteMessageAsync(args.CancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error processing message: {MessageId}", args.Message.MessageId);
-            await args.DeadLetterMessageAsync(args.Message, "ProcessingError", ex.Message);
-        }
-    }
-
-    private Task ErrorHandler(ProcessErrorEventArgs args)
-    {
-        _logger.LogError(args.Exception,
-            "Error in Service Bus processor. Exception: {Exception}, Action: {Action}",
-            args.Exception.Message, args.ErrorSource);
-        return Task.CompletedTask;
-    }
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        if (_processor != null)
-        {
-            await _processor.StopProcessingAsync(cancellationToken);
-            await _processor.DisposeAsync();
-        }
-
-        await base.StopAsync(cancellationToken);
-    }
+  "ConnectionStrings": {
+    "Indexing": "<SQL connection string, same database as the monolith's Drugs table>"
+  },
+  "ServiceBus": {
+    "ConnectionString": "<Service Bus namespace connection string>",
+    "QueueName": "index-builds"
+  }
 }
+```
+
+Both values are supplied as environment variables in local runs (`ConnectionStrings__Indexing`, `ServiceBus__ConnectionString`, `ServiceBus__QueueName`) — see [local indexing](local-indexing.md) for the full setup. The API currently authenticates with a Service Bus connection string, not managed identity; this is a known gap to close before any non-local deployment.
+
+### 1.7 Azure CLI: creating the queue
+
+```powershell
+# Create the namespace (adjust SKU/region/cost to your subscription's agreement)
+az servicebus namespace create `
+  --resource-group drugexplorer-rg `
+  --name drugexplorer `
+  --location eastus `
+  --sku Standard
+
+# Create the single queue used by Phase 1 (no sessions)
+az servicebus queue create `
+  --resource-group drugexplorer-rg `
+  --namespace-name drugexplorer `
+  --name index-builds `
+  --max-delivery-count 5
+
+# Separate least-privilege SAS policies: Send for the API, Listen for the worker
+az servicebus queue authorization-rule create `
+  --resource-group drugexplorer-rg --namespace-name drugexplorer --queue-name index-builds `
+  --name ApiSender --rights Send
+
+az servicebus queue authorization-rule create `
+  --resource-group drugexplorer-rg --namespace-name drugexplorer --queue-name index-builds `
+  --name WorkerListener --rights Listen
 ```
 
 ---
 
-## Part 3: Drug Search Service Example
+## Part 2: Planned — fan-out events for Analytics (Phase 4, not implemented)
 
-### 3.1 Drug Search Event
+The sections below are proposals for messages that, per the plan, have **more than one interested party** or feed a read model that must not block user-facing requests. They are not implemented in `src/` yet. Introduce them only when the corresponding service (Drug Catalog, Semantic Search, RAG Answering, Analytics — see [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md)) is actually extracted.
 
-```
-// DrugExplorer.DrugSearchService/Events/DrugSearchEvent.cs
+### 2.1 Why topics here
 
-namespace DrugExplorer.DrugSearchService.Events;
+`SearchCompleted`, `RagAnswerCompleted`, and `SeedingCompleted` are **integration events**, not commands: the producing service doesn't need a reply, and Analytics is an additional subscriber that must not affect the producer's latency or availability. Use a topic per event type with one subscription per independent consumer, as recommended in the plan's Service Bus design section.
 
-public class DrugSearchInitiatedEvent
+### 2.2 Proposed contracts (sketch)
+
+Follow the same shape as the implemented contracts in `DrugExplorer.Contracts.Indexing`: a stable `MessageId`, `SchemaVersion`, `CorrelationId`, a UTC timestamp, and event-specific data. For example:
+
+```csharp
+// Proposed: DrugExplorer.Contracts.Analytics.SearchCompleted
+public sealed record SearchCompleted
 {
-    public string Query { get; set; }
-    public string CacheKey { get; set; }
-    public DateTime Timestamp { get; set; }
-}
-
-public class DrugsFoundEvent
-{
-    public string Query { get; set; }
-    public int ResultCount { get; set; }
-    public long ResponseTimeMs { get; set; }
-    public DateTime Timestamp { get; set; }
-}
-```
-
-### 3.2 Updated Drug Search Service
-
-```
-// DrugExplorer.DrugSearchService/Services/DrugSearchService.cs
-
-using DrugExplorer.Shared.Events;
-using DrugExplorer.DrugSearchService.Events;
-using Microsoft.Extensions.Logging;
-using System;
-using System.Threading.Tasks;
-
-namespace DrugExplorer.DrugSearchService.Services;
-
-public class DrugSearchService : IDrugSearchService
-{
-    private readonly IEventPublisher _eventPublisher;
-    private readonly ILogger<DrugSearchService> _logger;
-    private readonly IDrugRepository _drugRepository;
-    // ... other dependencies
-
-    public DrugSearchService(
-        IEventPublisher eventPublisher,
-        ILogger<DrugSearchService> logger,
-        IDrugRepository drugRepository)
-    {
-        _eventPublisher = eventPublisher;
-        _logger = logger;
-        _drugRepository = drugRepository;
-    }
-
-    public async Task<DrugSearchResult> SearchAsync(string query)
-    {
-        var correlationId = Guid.NewGuid().ToString();
-        var startTime = DateTime.UtcNow;
-
-        try
-        {
-            // Search OpenFDA and cache the results
-            var result = await PerformSearchAsync(query);
-
-            var elapsed = DateTime.UtcNow - startTime;
-
-            // Publish an indexing event
-            var searchEvent = new ServiceBusEvent<DrugSearchInitiatedEvent>
-            {
-                EventType = "drug-search-initiated",
-                CorrelationId = correlationId,
-                Data = new DrugSearchInitiatedEvent
-                {
-                    Query = query,
-                    CacheKey = $"search_{query.ToLower()}",
-                    Timestamp = startTime
-                }
-            };
-
-            await _eventPublisher.PublishAsync(searchEvent, "drug-search-events");
-
-            // Publish an analytics event
-            var foundEvent = new ServiceBusEvent<DrugsFoundEvent>
-            {
-                EventType = "drugs-found",
-                CorrelationId = correlationId,
-                Data = new DrugsFoundEvent
-                {
-                    Query = query,
-                    ResultCount = result.Count,
-                    ResponseTimeMs = (long)elapsed.TotalMilliseconds,
-                    Timestamp = startTime
-                }
-            };
-
-            await _eventPublisher.PublishAsync(foundEvent, "drug-search-events");
-
-            _logger.LogInformation(
-                "Search completed for query '{Query}', found {Count} results, took {Elapsed}ms",
-                query, result.Count, elapsed.TotalMilliseconds);
-
-            return result;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Search failed for query '{Query}'", query);
-            throw;
-        }
-    }
-
-    private async Task<DrugSearchResult> PerformSearchAsync(string query)
-    {
-        // Search implementation
-        return new DrugSearchResult { };
-    }
+    public const int CurrentSchemaVersion = 1;
+    public required Guid MessageId { get; init; }
+    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
+    public required Guid CorrelationId { get; init; }
+    public required DateTimeOffset OccurredAtUtc { get; init; }
+    public required string Query { get; init; }
+    public required int ResultCount { get; init; }
+    public required long DurationMs { get; init; }
 }
 ```
 
-### 3.3 Drug Search Service Program.cs
+Apply the same outbox pattern as `OutboxPublisher` (1.3): the producing service commits its own transaction first, then publishes — never publish before the local write is durable.
 
+### 2.3 Proposed topics and subscriptions
+
+| Topic | Published by | Subscription | Consumer |
+|---|---|---|---|
+| `search-completed` | Drug Catalog and Search | `analytics` | Analytics |
+| `rag-answer-completed` | RAG Answering | `analytics` | Analytics |
+| `seeding-completed` | Seeding workflow | `analytics` | Analytics |
+
+```powershell
+# Illustrative — do not run until the producing service exists
+az servicebus topic create --resource-group drugexplorer-rg --namespace-name drugexplorer --name search-completed
+az servicebus topic subscription create `
+  --resource-group drugexplorer-rg --namespace-name drugexplorer `
+  --topic-name search-completed --name analytics
 ```
-// DrugExplorer.DrugSearchService/Program.cs
 
-using Azure.Identity;
-using Azure.Messaging.ServiceBus;
-using DrugExplorer.Shared.Events;
-using DrugExplorer.DrugSearchService.Services;
-using DrugExplorer.Persistence;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Azure;
+### 2.4 Proposed configuration shape
 
-var builder = WebApplication.CreateBuilder(args);
-
-// Azure clients
-builder.Services.AddAzureClients(clientBuilder =>
+```json
 {
-    clientBuilder.AddServiceBusClient(
-        builder.Configuration.GetConnectionString("ServiceBusConnection"))
-        .WithName("ServiceBusClient");
-});
-
-// Database
-builder.Services.AddDbContext<DrugExplorerDbContext>(options =>
-    options.UseSqlServer(
-        builder.Configuration.GetConnectionString("DefaultConnection")));
-
-// Application services
-builder.Services.AddScoped<IDrugSearchService, DrugSearchService>();
-builder.Services.AddScoped<IEventPublisher, ServiceBusEventPublisher>();
-
-// Controllers
-builder.Services.AddControllers();
-builder.Services.AddSwaggerGen();
-builder.Services.AddLogging();
-
-var app = builder.Build();
-
-app.UseSwagger();
-app.UseRouting();
-app.MapControllers();
-
-app.Run();
-```
-
----
-
-## Part 4: Vector Index Builder Service Example
-
-### 4.1 Vector Builder Event Handler
-
-```
-// DrugExplorer.VectorBuilderService/Events/DrugSearchEventHandler.cs
-
-using DrugExplorer.Shared.Events;
-using DrugExplorer.DrugSearchService.Events;
-using DrugExplorer.VectorBuilderService.Services;
-using Microsoft.Extensions.Logging;
-using System;
-using System.Text.Json;
-using System.Threading.Tasks;
-
-namespace DrugExplorer.VectorBuilderService.Events;
-
-public class DrugSearchEventHandler : IEventHandler<DrugSearchInitiatedEvent>
-{
-    private readonly IVectorIndexBuildService _buildService;
-    private readonly ILogger<DrugSearchEventHandler> _logger;
-
-    public string EventType => "drug-search-initiated";
-
-    public DrugSearchEventHandler(
-        IVectorIndexBuildService buildService,
-        ILogger<DrugSearchEventHandler> logger)
-    {
-        _buildService = buildService;
-        _logger = logger;
-    }
-
-    public async Task HandleAsync(ServiceBusEvent<DrugSearchInitiatedEvent> @event)
-    {
-        try
-        {
-            _logger.LogInformation(
-                "Starting vector index build for query: {Query}, CorrelationId: {CorrelationId}",
-                @event.Data.Query, @event.CorrelationId);
-
-            // Start the index build asynchronously
-            await _buildService.BuildAsync(CancellationToken.None);
-
-            _logger.LogInformation("Vector index build completed for query: {Query}", @event.Data.Query);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Error building vector index for query: {Query}",
-                @event.Data.Query);
-            throw;
-        }
-    }
-}
-```
-
-### 4.2 Vector Builder Service Program.cs
-
-```
-// DrugExplorer.VectorBuilderService/Program.cs
-
-using Azure.Messaging.ServiceBus;
-using DrugExplorer.Shared.Events;
-using DrugExplorer.VectorBuilderService.Events;
-using DrugExplorer.VectorBuilderService.Services;
-using DrugExplorer.Persistence;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Azure;
-using Microsoft.Extensions.Hosting;
-
-var builder = WebApplication.CreateBuilder(args);
-
-// Azure clients
-var serviceBusClient = new ServiceBusClient(
-    builder.Configuration.GetConnectionString("ServiceBusConnection"));
-builder.Services.AddSingleton(serviceBusClient);
-
-// Database
-builder.Services.AddDbContext<DrugExplorerDbContext>(options =>
-    options.UseSqlServer(
-        builder.Configuration.GetConnectionString("DefaultConnection")));
-
-// Event handling
-builder.Services.AddScoped<IEventPublisher, ServiceBusEventPublisher>();
-builder.Services.AddScoped<IEventListener, ServiceBusEventListener>();
-builder.Services.AddScoped<IEventHandler<DrugSearchInitiatedEvent>, DrugSearchEventHandler>();
-
-// Application services
-builder.Services.AddScoped<IVectorIndexBuildService, VectorIndexBuildService>();
-// Azure runtime registrations (planned adapters):
-builder.Services.AddScoped<IVectorStore, AzureAiSearchVectorStore>();
-builder.Services.AddScoped<IVectorIndexWriter, AzureAiSearchVectorStore>();
-builder.Services.AddScoped<IEmbeddingService, AzureOpenAiEmbeddingClient>();
-builder.Services.AddScoped<IChatCompletionService, AzureOpenAiChatClient>();
-
-// Hosted service for processing messages
-builder.Services.AddSingleton(sp =>
-{
-    var eventListener = sp.GetRequiredService<IEventListener>();
-    var handler = sp.GetRequiredService<IEventHandler<DrugSearchInitiatedEvent>>();
-    var logger = sp.GetRequiredService<ILogger<ServiceBusConsumerHostedService>>();
-
-    // Register handler in listener
-    var listeners = eventListener as ServiceBusEventListener;
-    listeners?.RegisterHandler("drug-search-initiated",
-        async (messageBody) =>
-        {
-            var @event = System.Text.Json.JsonSerializer.Deserialize<
-                ServiceBusEvent<DrugSearchInitiatedEvent>>(messageBody);
-            await handler.HandleAsync(@event);
-        });
-
-    return new ServiceBusConsumerHostedService(
-        serviceBusClient,
-        eventListener,
-        "drug-search-events",
-        "vector-builder-subscription",
-        logger);
-});
-
-builder.Services.AddHostedService(sp =>
-    sp.GetRequiredService<ServiceBusConsumerHostedService>());
-
-builder.Services.AddControllers();
-builder.Services.AddLogging();
-
-var app = builder.Build();
-app.MapControllers();
-app.Run();
-```
-
----
-
-## Part 5: Azure Service Bus Configuration
-
-### 5.1 appsettings.json
-
-Keep non-secret routing and provider settings in configuration. In Azure, authenticate to Service Bus, SQL, Azure AI Search, and Azure OpenAI with managed identities where supported. Do not put credentials, keys, or passwords in committed configuration; use a local secret store for development.
-
-```
-{
-  "Providers": {
-    "VectorStore": "AzureAISearch",
-    "Ai": "AzureOpenAI"
-  },
-  "AzureAiSearch": {
-    "Endpoint": "https://<search-service>.search.windows.net",
-    "IndexName": "drug-chunks"
-  },
-  "AzureOpenAI": {
-    "Endpoint": "https://<openai-resource>.openai.azure.com",
-    "EmbeddingDeployment": "<embedding-deployment>",
-    "ChatDeployment": "<chat-deployment>"
-  },
   "ServiceBus": {
     "Namespace": "<namespace>.servicebus.windows.net",
     "Topics": {
-      "DrugSearch": "drug-search-events",
-      "SemanticSearch": "semantic-search-events",
-      "RagEvents": "rag-events",
-      "SeedingEvents": "seeding-events",
-      "VectorIndexEvents": "vector-index-events"
+      "SearchCompleted": "search-completed",
+      "RagAnswerCompleted": "rag-answer-completed",
+      "SeedingCompleted": "seeding-completed"
     },
     "Subscriptions": {
-      "VectorBuilder": "vector-builder-subscription",
-      "Analytics": "analytics-subscription"
-    }
-  },
-  "Logging": {
-    "LogLevel": {
-      "Default": "Information",
-      "Azure.Messaging.ServiceBus": "Information"
+      "Analytics": "analytics"
     }
   }
 }
 ```
 
-### 5.2 Azure CLI Commands to Create Service Bus Resources
-
-```
-# Create Service Bus Namespace
-az servicebus namespace create \
-  --resource-group drugexplorer-rg \
-  --name drugexplorer \
-  --location eastus \
-  --sku Premium
-
-# Create Topics
-az servicebus topic create \
-  --resource-group drugexplorer-rg \
-  --namespace-name drugexplorer \
-  --name drug-search-events
-
-az servicebus topic create \
-  --resource-group drugexplorer-rg \
-  --namespace-name drugexplorer \
-  --name vector-index-events
-
-# Create Subscriptions
-az servicebus topic subscription create \
-  --resource-group drugexplorer-rg \
-  --namespace-name drugexplorer \
-  --topic-name drug-search-events \
-  --name vector-builder-subscription
-
-az servicebus topic subscription create \
-  --resource-group drugexplorer-rg \
-  --namespace-name drugexplorer \
-  --topic-name drug-search-events \
-  --name analytics-subscription
-
-# Get connection string
-az servicebus namespace authorization-rule keys list \
-  --resource-group drugexplorer-rg \
-  --namespace-name drugexplorer \
-  --name RootManageSharedAccessKey
-```
+In Azure, prefer managed identity over connection strings for these new services from the start, rather than carrying forward the connection-string approach used by the current local-only Phase 1 implementation.
 
 ---
 
 ## Conclusion
 
-This document provides:
-- Shared interfaces for event publishing and handling
-- Azure Service Bus publisher and listener examples
-- Examples for the Drug Search and Vector Builder services
-- Configuration and Azure CLI commands for creating infrastructure
-
-Use these examples as a starting point for other services in the system.
+- Part 1 reflects the code as it exists: one queue (`index-builds`), two contracts (`BuildIndexRequested`, `DrugIngested`), SQL outbox on the publish side, SQL application lock + idempotent Qdrant writes + retry/dead-letter on the consume side.
+- Part 2 is a proposal for Phase 4 fan-out messaging and must be updated (or removed) once Analytics is actually implemented, so it does not drift from the code again.
+- See [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md) for which gaps in Part 1 are still open and what unlocks Part 2.

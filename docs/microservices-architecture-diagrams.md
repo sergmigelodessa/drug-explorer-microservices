@@ -98,13 +98,13 @@ Define provider-neutral interfaces and preserve API contracts
 Extract indexing worker; use Qdrant/Ollama for local tests
         |
         v
-Implement Azure AI Search and Azure OpenAI adapters
+Run and verify the required services locally
         |
         v
 Extract catalog/search, semantic search, and RAG as justified
         |
         v
-Shift Azure runtime to Azure providers; retain local providers for development
+Later: implement Azure AI adapters and deploy to Azure
 ```
 
-The Azure adapters and Azure Service Bus services are planned work and are not represented as currently implemented. Test suites remain local and should use local dependencies or test doubles rather than deployed Azure services.
+The first local indexing API/worker and its Azure Service Bus queue integration are implemented; the other services and Azure AI adapters shown above remain planned. See [local indexing](local-indexing.md) for the actual runtime and limitations. Test suites remain local and should use local dependencies or test doubles rather than deployed Azure services.

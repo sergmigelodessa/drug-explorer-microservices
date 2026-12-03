@@ -5,9 +5,11 @@ This repository contains the incremental microservices implementation for DrugEx
 ## Architecture documentation
 
 - [Migration plan](docs/microservices-architecture-plan.md)
+- [Development plan by phase](docs/DEVELOPMENT-PLAN.md) — detailed task breakdown and exit criteria per phase, current implementation status.
 - [Architecture diagrams](docs/microservices-architecture-diagrams.md)
 - [Azure Service Bus guide](docs/microservices-azure-service-bus-guide.md)
 - [Quick reference](docs/MICROSERVICES-QUICK-REFERENCE.md)
+- [Локальная асинхронная индексация](docs/local-indexing.md) — устройство, настройка и проверка первого рабочего среза.
 
 ## Provider profiles
 
@@ -29,10 +31,17 @@ Keep the services in this repository initially, with independent CI/CD workflows
 - `src/DrugExplorer.Providers.Ollama` contains local Ollama embedding and chat adapters.
 - `src/DrugExplorer.Providers.Qdrant` contains local Qdrant indexing and search adapters.
 - `src/DrugExplorer.Providers.DependencyInjection` selects and registers the configured local providers.
+- `src/DrugExplorer.Indexing.Api` accepts indexing jobs and publishes them via a SQL-backed outbox.
+- `src/DrugExplorer.Indexing.Worker` consumes Azure Service Bus jobs and indexes local SQL data with Ollama and Qdrant.
+- `src/DrugExplorer.Indexing.Shared` stores job state and messaging infrastructure; `scripts/indexing-jobs.sql` creates its local SQL table.
+- The indexing worker currently references the sibling `DrugExplorer` backend projects; this is a transitional dependency.
 - `tests/DrugExplorer.Contracts.Tests` verifies contract serialization without contacting Azure.
 - `tests/DrugExplorer.Providers.Ollama.Tests` verifies the Ollama HTTP mappings with a local stub handler.
 - `tests/DrugExplorer.Providers.Qdrant.Tests` verifies Qdrant index and search HTTP mappings with a local stub handler.
 - `tests/DrugExplorer.Providers.DependencyInjection.Tests` verifies provider selection and registration.
+- `tests/DrugExplorer.Indexing.Api.Tests` verifies outbox publication and retries without Azure.
+- `tests/DrugExplorer.Indexing.Worker.Tests` verifies message handling with local test doubles.
+- `tests/DrugExplorer.Indexing.Core.Tests` verifies indexing, deduplication and failure handling.
 
 ## Local provider configuration
 
@@ -59,12 +68,14 @@ The current build supports the local providers only; selecting Azure OpenAI or A
 
 Set the Ollama model names to models available in the local Ollama installation.
 
-Register the providers from the application's composition root:
+The worker registers the providers in its composition root:
 
 ```csharp
 builder.Services.AddDrugExplorerProviders(builder.Configuration);
 ```
 
+For the API/worker setup, Azure queue prerequisites, state handling and limitations,
+see [local indexing](docs/local-indexing.md). Azure AI adapters remain future work.
 Run the full local test suite from the repository root:
 
 ```powershell

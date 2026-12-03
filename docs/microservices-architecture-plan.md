@@ -16,7 +16,7 @@ The main capabilities are drug search and ingestion, semantic search, RAG answer
 
 ### Current repository implementation
 
-The new repository currently contains versioned `BuildIndexRequested` and `DrugIngested` contracts, provider-neutral abstractions, local Ollama embedding/chat adapters, and local Qdrant indexing/search adapters. `DrugExplorer.Providers.DependencyInjection` reads `Providers:VectorStore` and `Providers:Ai` and currently registers only `Qdrant` and `Ollama`. Service hosts, Azure provider adapters, and Azure Service Bus publishers/consumers are not implemented yet.
+The new repository contains versioned `BuildIndexRequested` and `DrugIngested` contracts, provider-neutral abstractions, local Ollama embedding/chat adapters, and local Qdrant indexing/search adapters. `DrugExplorer.Providers.DependencyInjection` reads `Providers:VectorStore` and `Providers:Ai` and currently registers only `Qdrant` and `Ollama`. The first indexing API and worker use an Azure Service Bus queue and SQL-backed job/outbox state. They run locally and temporarily depend on the existing backend projects and database. See [local indexing](local-indexing.md) for setup and current limitations. Azure AI provider adapters, other service hosts and automated provisioning are not implemented yet.
 
 ## 2. Target architecture
 
@@ -156,4 +156,4 @@ Message handling requirements:
 
 ## 10. Recommended first milestone
 
-Implement one vertical slice: move vector indexing to a worker, publish indexing requests through Azure Service Bus, and keep local Qdrant/Ollama adapters for local tests. Define and implement Azure AI Search/Azure OpenAI adapters behind the same interfaces for the Azure runtime. Verify idempotent processing, retry/dead-letter behavior, local provider behavior, observability, and compatibility with the current API. Do not make the test suite depend on live Azure services.
+Complete and verify the first vertical slice locally: run vector indexing in a worker, publish indexing requests through Azure Service Bus, and use Qdrant/Ollama locally. Verify idempotent processing, retry/dead-letter behavior, local provider behavior, observability, and compatibility with the current API. Continue building and running the required services locally before implementing Azure AI Search/Azure OpenAI adapters or deploying the services. Do not make the test suite depend on live Azure services.

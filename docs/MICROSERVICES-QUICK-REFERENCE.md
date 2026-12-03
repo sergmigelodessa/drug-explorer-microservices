@@ -5,6 +5,7 @@
 - [Migration plan](microservices-architecture-plan.md) — proposed boundaries, Azure Service Bus design, phased extraction, and acceptance criteria.
 - [Architecture diagrams](microservices-architecture-diagrams.md) — system overview, data ownership, event flows, and deployment view.
 - [Azure Service Bus guide](microservices-azure-service-bus-guide.md) — illustrative publisher, consumer, configuration, and CLI examples.
+- [Local indexing](local-indexing.md) — current API/worker implementation and local runbook.
 
 ## Suggested service boundaries
 
@@ -30,7 +31,8 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 
 - Implemented: versioned `BuildIndexRequested` and `DrugIngested` contracts; provider abstractions; Ollama embedding/chat adapters; Qdrant index writing, counting, and search.
 - Implemented: configuration-based DI selection through `Providers:VectorStore` and `Providers:Ai`, currently supporting only `Qdrant` and `Ollama`.
-- Not implemented yet: service hosts, Azure AI Search/Azure OpenAI adapters, and Azure Service Bus publishers/consumers.
+- Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker temporarily reuses projects and SQL data from the existing backend.
+- Not implemented yet: Azure AI Search/Azure OpenAI adapters, other service hosts, and automated Azure provisioning.
 - The full solution can be tested locally with `dotnet test .\DrugExplorer.Microservices.sln --no-restore`.
 
 ## Azure Service Bus
