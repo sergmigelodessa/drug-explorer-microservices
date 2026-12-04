@@ -31,9 +31,11 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 
 - Implemented: versioned `BuildIndexRequested` and `DrugIngested` contracts; provider abstractions; Ollama embedding/chat adapters; Qdrant index writing, counting, and search.
 - Implemented: configuration-based DI selection through `Providers:VectorStore` and `Providers:Ai`, currently supporting only `Qdrant` and `Ollama`.
-- Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker temporarily reuses projects and SQL data from the existing backend.
-- Implemented: a read-only verification report (`DrugExplorer.Indexing.VerificationReport` CLI, backed by `VerificationReportBuilder`) comparing SQL-derived chunk counts to Qdrant, sampling vectors for malformed/mis-dimensioned embeddings, and running sample similarity queries.
-- Not implemented yet: Azure AI Search/Azure OpenAI adapters, other service hosts, and automated Azure provisioning.
+- Implemented: `DrugExplorer.DrugCatalog.Service` exposes `/api/drugs/search` and `/api/drugs/seed-medicaments`, owns a dedicated `DrugCatalog` SQL schema, and writes versioned `DrugIngested` events to its transactional outbox.
+- Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker now reads drug pages from the Catalog service rather than the monolith's database.
+- Implemented: a read-only verification report (`DrugExplorer.Indexing.VerificationReport` CLI, backed by `VerificationReportBuilder`) comparing Catalog-derived chunk counts to Qdrant, sampling vectors for malformed/mis-dimensioned embeddings, and running sample similarity queries.
+- Transitional: Catalog and indexing services reuse tested search, seeding, OpenFDA, and domain code from the existing backend. Existing monolith routes/data remain available until traffic cutover; run `scripts/migrate-drugs-to-catalog.sql` to backfill the Catalog schema.
+- Not implemented yet: Azure AI Search/Azure OpenAI adapters, API Gateway/Semantic Search/RAG/Analytics hosts, and automated Azure provisioning.
 - The full solution can be tested locally with `dotnet test .\DrugExplorer.Microservices.sln --no-restore`.
 
 ## Azure Service Bus
@@ -67,4 +69,4 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 
 ## First recommended slice
 
-Move vector indexing to a worker, submit indexing requests through Azure Service Bus, and verify reliable processing and compatibility with the current API before extracting another capability.
+Verify the Catalog backfill and existing search behavior, then route traffic through a Gateway and retire monolith writes only after the new Catalog path is reconciled.

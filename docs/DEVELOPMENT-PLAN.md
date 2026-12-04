@@ -1,256 +1,326 @@
-# План разработки микросервисов DrugExplorer
+# DrugExplorer Microservices Development Plan
 
-Этот документ детализирует фазы миграции из [microservices-architecture-plan.md](microservices-architecture-plan.md)
-по текущему состоянию кода в `src/` и `tests/`, а также по рантайм-деталям из
-[local-indexing.md](local-indexing.md). Он не заменяет план миграции, а конкретизирует
-его до уровня задач и критериев готовности. Обновляйте этот документ по мере выполнения
-задач и изменения границ сервисов.
+This document expands the migration phases in
+[microservices-architecture-plan.md](microservices-architecture-plan.md) based on
+the current state of the code in `src/` and `tests/`, as well as runtime details
+from [local-indexing.md](local-indexing.md). It does not replace the migration
+plan; it breaks that plan down into tasks and readiness criteria. Update this
+document as tasks are completed and service boundaries change.
 
-## Как читать этот план
+## How to read this plan
 
-- Статусы: ✅ сделано, 🟡 частично сделано, ❌ не начато.
-- Каждая фаза содержит: что уже есть, что осталось, конкретные задачи, exit criteria.
-- Целевая архитектура (6 сервисов) и провайдер-профили (локально Ollama/Qdrant, в Azure
-  Azure OpenAI/Azure AI Search) не меняются — см. [microservices-architecture-plan.md](microservices-architecture-plan.md#2-target-architecture).
+- Statuses: ✅ complete, 🟡 partially complete, ❌ not started.
+- Each phase includes what is already in place, what remains, specific tasks, and
+  exit criteria.
+- The target architecture (6 services) and provider profiles (Ollama/Qdrant
+  locally, Azure OpenAI/Azure AI Search in Azure) remain unchanged; see
+  [microservices-architecture-plan.md](microservices-architecture-plan.md#2-target-architecture).
 
 ---
 
-## Сводная таблица фаз
+## Phase summary
 
-| Фаза | Название | Статус | Ключевой результат |
+| Phase | Name | Status | Key outcome |
 |---|---|---|---|
-| 0 | Baseline и контракты | 🟡 частично | Контракты событий и метрики существуют частично |
-| 1 | Асинхронная индексация | 🟡 частично | API + Worker работают локально через Service Bus, но ещё зависят от монолита |
-| 2 | Drug Catalog and Search | ❌ не начато | Выделение каталога/поиска с собственным хранилищем |
-| 3 | Semantic Search и RAG | ❌ не начато | Выделение семантического поиска и RAG как отдельных сервисов |
-| 4 | Analytics и ретирмент | ❌ не начато | Проекции из событий, отключение старых путей монолита |
+| 0 | Baseline and contracts | 🟡 Partial | Event contracts and metrics are partially in place |
+| 1 | Asynchronous indexing | 🟡 Partial | API + Worker run locally through Service Bus, but still depend on the monolith |
+| 2 | Drug Catalog and Search | 🟡 Partial | Catalog API and owned SQL schema exist; legacy traffic cutover remains |
+| 3 | Semantic Search and RAG | ❌ Not started | Extract Semantic Search and RAG as separate services |
+| 4 | Analytics and retirement | ❌ Not started | Event-driven projections and retirement of old monolith paths |
 
 ---
 
-## Фаза 0 — Baseline и контракты
+## Phase 0 — Baseline and contracts
 
-### Что уже есть
-- ✅ Документация текущего поведения backend: [doc-backend.md](../../DrugExplorer/doc-backend.md)
-  описывает эндпоинты, потоки данных, конфигурацию, troubleshooting.
-- ✅ Версионированные контракты сообщений: `BuildIndexRequested`, `DrugIngested`
-  в `src/DrugExplorer.Contracts`, покрыты тестами сериализации
+### What is already in place
+
+- ✅ Documentation of current backend behavior:
+  [doc-backend.md](../../DrugExplorer/doc-backend.md) describes endpoints, data
+  flows, configuration, and troubleshooting.
+- ✅ Versioned message contracts: `BuildIndexRequested` and `DrugIngested` in
+  `src/DrugExplorer.Contracts`, covered by serialization tests
   (`tests/DrugExplorer.Contracts.Tests`).
-- ✅ Провайдер-нейтральные интерфейсы (`IEmbeddingService`, `IChatCompletionService`,
-  `IVectorStore`, `IVectorIndexWriter`) в `src/DrugExplorer.ProviderAbstractions`.
+- ✅ Provider-neutral interfaces (`IEmbeddingService`,
+  `IChatCompletionService`, `IVectorStore`, `IVectorIndexWriter`) in
+  `src/DrugExplorer.ProviderAbstractions`.
 
-### Что осталось
-- ❌ Корреляционные ID, структурированные логи и health checks для `Indexing.Api` /
-  `Indexing.Worker` отдельно от монолита (сейчас есть только базовое логирование).
-- ❌ Базовые метрики латентности/ошибок (baseline) для сравнения до/после миграции
-  каждого сервиса.
-- ❌ Подтверждённые ограничения по стоимости/региону Azure Service Bus, Azure AI Search,
-  Azure OpenAI — пока только рекомендации в `local-indexing.md` ("создайте вручную в
-  Azure Portal, предварительно согласовав подписку/тариф").
+### What remains
 
-### Задачи
-1. Добавить correlation ID (например, через `DrugExplorer.Indexing.Shared`) и прокидывать
-   его через `IndexingJobs` → Service Bus message → логи worker.
-2. Добавить `/health` эндпоинт в `Indexing.Api` (проверка SQL) и в `Indexing.Worker`
-   (проверка Service Bus/Qdrant/Ollama).
-3. Зафиксировать baseline-метрики текущего монолитного `/build-vector-index` (время,
-   ChunksFailed) для последующего сравнения с worker-реализацией.
+- ❌ Correlation IDs, structured logs, and health checks for `Indexing.Service` /
+  `Indexing.Worker` independent of the monolith (currently only basic logging is
+  available).
+- ❌ Baseline latency/error metrics for comparison before and after each service
+  migration.
+- ❌ Confirmed Azure Service Bus, Azure AI Search, and Azure OpenAI cost/region
+  constraints; `local-indexing.md` currently contains only recommendations
+  ("create these manually in the Azure portal after confirming the subscription
+  and tier").
+
+### Tasks
+
+1. Add a correlation ID (for example, through `DrugExplorer.Indexing.Shared`)
+   and propagate it through `IndexingJobs` → Service Bus message → worker logs.
+2. Add a `/health` endpoint to `Indexing.Service` (SQL check) and
+   `Indexing.Worker` (Service Bus/Qdrant/Ollama check).
+3. Record baseline metrics for the monolith's `/build-vector-index` endpoint
+   (duration, `ChunksFailed`) for later comparison with the worker
+   implementation.
 
 ### Exit criteria
-- Контракты событий согласованы и покрыты тестами (✅ уже выполнено для `Contracts`).
-- Есть baseline по латентности и ошибкам хотя бы для индексации.
+
+- Event contracts are agreed upon and covered by tests (✅ already complete for
+  `Contracts`).
+- Baseline latency and error metrics are available at least for indexing.
 
 ---
 
-## Фаза 1 — Асинхронная индексация (текущий фокус)
+## Phase 1 — Asynchronous indexing (current focus)
 
-Это единственная фаза, где уже есть работающий код. Ниже — детальный разбор по
-подпунктам плана миграции (раздел 6, Phase 1) и по факту из `local-indexing.md`.
+Phase 1 is substantially implemented. The following is a detailed breakdown of
+the migration plan (section 6, Phase 1) and the implementation described in
+`local-indexing.md`.
 
-### Что уже сделано
+### What is complete
 
-| Подпункт плана | Статус | Детали |
+| Plan item | Status | Details |
 |---|---|---|
-| Извлечь ingestion/build-index в worker | ✅ | `src/DrugExplorer.Indexing.Worker` читает `Drugs`, эмбеддит через Ollama, пишет в Qdrant |
-| Сообщения `BuildIndexRequested`, `DrugIngested` | ✅ | `BuildIndexRequested` используется в потоке API→Worker; `DrugIngested` публикуется монолитом через транзакционный outbox (`MedicamentRepo` → `DrugIngestedOutboxMessages` → `DrugIngestedOutboxPublisher`) при вставке препаратов (OpenFDA seeding, Процесс 1); пока без потребителя |
-| Идемпотентность | ✅ | Детерминированные Point ID в Qdrant + SQL application lock (`sp_getapplock`) сериализует построения одного job |
-| Retry с backoff | ✅ | Worker помечает job `RetryPending`, повторяет с увеличивающейся задержкой |
-| Dead-letter handling | ✅ | На 5-й доставке — `Failed` + сообщение уходит в DLQ; некорректные сообщения — сразу в DLQ |
-| Outbox для публикации событий | ✅ | `Indexing.Api` пишет job в SQL, фоновый издатель читает неотправленные и публикует в Service Bus, затем помечает `publishedAtUtc` |
-| HTTP-совместимость со старым эндпоинтом | ✅ | Старый `/api/drugs/build-vector-index` в монолите остаётся без изменений, новый API добавляет `POST /indexing/jobs` + `GET /indexing/jobs/{jobId}` |
+| Extract ingestion/build-index into a worker | ✅ | `src/DrugExplorer.Indexing.Worker` reads paged records through the Catalog API, embeds through Ollama, and writes to Qdrant |
+| `BuildIndexRequested` and `DrugIngested` messages | ✅ | `BuildIndexRequested` is used in the API→Worker flow; both the monolith and Drug Catalog can publish `DrugIngested` through transactional outboxes. There is no consumer yet |
+| Idempotency | ✅ | Deterministic Qdrant point IDs plus a SQL application lock (`sp_getapplock`) serialize builds for the same job |
+| Retry with backoff | ✅ | The worker marks the job `RetryPending` and retries with an increasing delay |
+| Dead-letter handling | ✅ | On the 5th delivery, the job is marked `Failed` and the message goes to the DLQ; invalid messages go to the DLQ immediately |
+| Outbox for event publication | ✅ | `Indexing.Service` writes jobs to SQL; the Catalog writes `DrugIngested` rows in its own schema. Background publishers send messages and mark them published |
+| HTTP compatibility with the old endpoint | ✅ | The monolith's old `/api/drugs/build-vector-index` endpoint remains unchanged; the new API adds `POST /indexing/jobs` + `GET /indexing/jobs/{jobId}` |
 
-### Что осталось (конкретные пробелы)
+### What remains (specific gaps)
 
-1. **Временная зависимость от монолита** — `Indexing.Worker` подключает `Persistence`
-   монолита (а через него транзитивно `Application`/`Domain`) как project reference и
-   читает его же базу (`doc-backend.md`, `README.md: "transitional dependency"`). Статус:
-   - ✅ Логика чанкинга (`DrugChunks.BuildPointId`, извлечение секций лейбла,
-     `DrugChunkType`) вынесена в `DrugExplorer.Indexing.Core` как самостоятельная
-     копия без ссылки на монолит (`IDrugRecordRepository`/`DrugRecord` заменили
-     `IMedicamentRepository`/`Drug` из `Application`/`Domain`); `Indexing.Core.csproj`
-     больше не ссылается на `DrugExplorer.Application`.
-   - ❌ Собственная точка владения данными `Drugs` для worker ещё не определена —
-     `DrugRecordRepository` в `Indexing.Worker` по-прежнему читает `DrugExplorerDbContext`
-     монолита напрямую (через `Persistence`); это осознанно отложено до появления
-     Drug Catalog API в Фазе 2.
-2. **`DrugIngested` публикуется без потребителя** — закрыто для продюсера: монолитный
-   `MedicamentRepo.InsertAsync`/`AddRangeAsync` (вызывается из `MedicamentSeedService`,
-   т.е. из Процесса 1 "OpenFDA → SQL", а не из `DrugKnowledgeIngestionService` — это
-   отдельный legacy-механизм ingestion во время поиска) в той же `SaveChangesAsync`
-   пишет строку в `DrugIngestedOutboxMessages`; фоновый `DrugIngestedOutboxPublisher`
-   (`DrugExplorer.Infrastructure.Messaging`) публикует `DrugIngested` в Service Bus и
-   помечает строку опубликованной. Публикация включается только если заданы
-   `ServiceBus:ConnectionString`/`ServiceBus:DrugIngestedQueueName`; без них события
-   просто копятся в outbox. Осталось: ни один сервис пока не потребляет `DrugIngested`
-   (естественный потребитель — Процесс 2/Indexing.Worker, чтобы переходить на
-   событийный, а не только ручной/HTTP-триггер переиндексации — see Фаза 2).
-3. **Нет verification-отчёта** (пункт из `qdrant-migration.md`, чекбокс не закрыт):
-   сверка количества SQL vs Qdrant, некорректные embeddings, пример similarity-запросов.
-   — ✅ закрыто: `VerificationReportBuilder` (`DrugExplorer.Indexing.Core`) сравнивает
-   ожидаемое количество чанков из SQL с количеством точек в Qdrant (`IVectorStore.CountAsync`),
-   выборочно проверяет векторы через `IVectorIndexInspector`/`QdrantVectorIndexInspector`
-   (malformed embeddings, несовпадение размерности) и прогоняет несколько эталонных
-   similarity-запросов; `DrugExplorer.Indexing.VerificationReport` — CLI, печатающий
-   отчёт (текст или `--json`) и возвращающий ненулевой код выхода при расхождении.
-4. **Нет автоматического replay DLQ** — после устранения причины сбоя сейчас нужно
-   вручную создавать новый job; нужен хотя бы один эндпоинт/скрипт повторного запуска.
-5. **Нет аутентификации** на `Indexing.Api` — по дизайну "только localhost", но перед
-   любым сетевым доступом (даже внутри VPN) это нужно закрыть.
-6. **Service Bus connection string, а не managed identity** — `local-indexing.md`
-   явно фиксирует это как текущее ограничение.
-7. **Нет integration-тестов** на дубликаты доставки, временные сбои Service Bus/SQL,
-   poison-сообщения, cancellation — план (раздел 8) требует их, в `tests/` пока есть
-   только unit/компонентные тесты с локальными даблами.
-8. **Нет мониторинга** queue depth/age, retries, dead letters — нет интеграции с
-   Application Insights/Azure Monitor.
+1. **Transitional dependency on the monolith** — the worker no longer references
+   `DrugExplorer.Persistence` or reads `dbo.Drugs`; it gets records from the
+   Catalog's protected paged HTTP API. The Catalog's search/seeding business logic
+   still reuses the monolith's `Application`, `Domain`, and `Infrastructure`
+   projects, while its database schema is service-owned. Status:
+   - ✅ Chunking logic (`DrugChunks.BuildPointId`, label-section extraction,
+     `DrugChunkType`) has been moved into `DrugExplorer.Indexing.Core` as a
+     standalone copy without a monolith reference (`IDrugRecordRepository` /
+     `DrugRecord` replaced `IMedicamentRepository` / `Drug` from
+     `Application`/`Domain`); `Indexing.Core.csproj` no longer references
+     `DrugExplorer.Application`.
+   - ✅ `DrugExplorer.DrugCatalog.Service` owns the `DrugCatalog` schema. The
+     idempotent `scripts/migrate-drugs-to-catalog.sql` backfills legacy rows.
+   - ❌ The monolith remains a legacy writer to `dbo.Drugs` until traffic and
+     ingestion are cut over; re-run the backfill before cutover to capture later
+     legacy writes.
+2. **`DrugIngested` has no consumer** — producers are in place: the monolith's
+   `MedicamentRepo.InsertAsync`/`AddRangeAsync` (called by
+   `MedicamentSeedService`, i.e. Process 1, "OpenFDA → SQL", not by
+   `DrugKnowledgeIngestionService`, which is a separate legacy ingestion
+   mechanism during search) writes a row to `DrugIngestedOutboxMessages` in the
+   same `SaveChangesAsync`; the background `DrugIngestedOutboxPublisher`
+   (`DrugExplorer.Infrastructure.Messaging`) publishes `DrugIngested` to Service
+   Bus and marks the row as published. The
+   new Catalog service also publishes its own outbox entries. Publication is
+   enabled only when
+   `ServiceBus:ConnectionString`/`ServiceBus:DrugIngestedQueueName` are set;
+   otherwise, events accumulate in the outbox. Remaining work: no service
+   consumes `DrugIngested` yet. The natural consumer is Indexing.Worker,
+   which would enable event-driven rather than only manual/HTTP-triggered
+   reindexing — see Phase 2.
+3. **Verification report** (an item from `qdrant-migration.md`): compare Catalog
+   vs. Qdrant counts, check for invalid
+   embeddings, and run sample similarity queries.
+   - ✅ Complete: `VerificationReportBuilder` (`DrugExplorer.Indexing.Core`)
+     compares the expected number of Catalog chunks with the number of Qdrant points
+     (`IVectorStore.CountAsync`), samples vectors through
+     `IVectorIndexInspector`/`QdrantVectorIndexInspector` for malformed
+     embeddings and dimension mismatches, and runs several reference similarity
+     queries. `DrugExplorer.Indexing.VerificationReport` is a CLI that prints a
+     report (text or `--json`) and returns a non-zero exit code if there is a
+     discrepancy.
+4. **No automated DLQ replay** — after resolving the cause of a failure, a new
+   job must currently be created manually; at least one endpoint or script for
+   retrying is needed.
+5. **No authentication** on `Indexing.Service` — it is designed for "localhost only",
+   but authentication must be added before any network access, even within a VPN.
+6. **Service Bus connection string instead of managed identity** —
+   `local-indexing.md` explicitly documents this current limitation.
+7. **No integration tests** for duplicate delivery, transient Service Bus/SQL
+   failures, poison messages, or cancellation — section 8 of the plan requires
+   these; `tests/` currently contains only unit/component tests using local
+   fakes.
+8. **No monitoring** of queue depth/age, retries, or dead letters — there is no
+   Application Insights/Azure Monitor integration.
 
-### Задачи Фазы 1 (в порядке приоритета)
+### Phase 1 tasks (in priority order)
 
-1. ✅ Выделить чанкинг/эмбеддинг-пайплайн из монолита в `Indexing.Core` без ссылок на
-   `DrugExplorer.Application`/`Domain` — закрыто: `Indexing.Core` содержит собственные
-   `DrugRecord`, `DrugChunkType`, `DrugChunks`, `IDrugRecordRepository`; реализация
-   репозитория (`DrugRecordRepository`, читающий `DrugExplorerDbContext` монолита)
-   осталась в `Indexing.Worker` как явная транзитная зависимость до Фазы 2.
-2. ✅ Добавить публикацию `DrugIngested` при создании/обновлении препарата — закрыто:
-   `MedicamentRepo` (монолит) пишет outbox-строку в той же транзакции, что и вставку
-   `Drug`; `DrugIngestedOutboxPublisher` (монолит, `Infrastructure.Messaging`) публикует
-   событие в Service Bus, когда он сконфигурирован. Осталось на будущее (не блокирует
-   закрытие этой задачи): ни один сервис ещё не потребляет `DrugIngested` — это станет
-   актуальным, когда Indexing.Worker сможет переходить на событийный триггер вместо
-   только ручного/HTTP запуска, и/или при выделении Drug Catalog в Фазе 2.
-3. ✅ Реализовать verification-отчёт (SQL count vs Qdrant count, sample similarity) как
-   отдельный эндпоинт или CLI-скрипт — закрыто как CLI-инструмент
-   (`DrugExplorer.Indexing.VerificationReport`), чтобы не добавлять незащищённый HTTP-
-   эндпоинт на `Indexing.Api` (см. пункт 5 ниже про отсутствие аутентификации) и не
-   добавлять туда транзитную зависимость от монолита только ради диагностики.
-4. Добавить DLQ replay (вручную запускаемый, не обязательно автоматический).
-5. Добавить health checks и структурированное логирование с correlation ID.
-6. Написать integration-тесты: дублирование сообщений, недоступность SQL/Service Bus
-   во время обработки, повреждённое сообщение → DLQ, отмена длительного job.
-7. Перевести Service Bus auth на managed identity (актуально только при реальном
-   Azure-деплое, для чистого local-only контура можно отложить).
+1. ✅ Extract chunking/embedding pipeline from the monolith into `Indexing.Core`
+   without references to `DrugExplorer.Application`/`Domain` — complete:
+   `Indexing.Core` contains its own `DrugRecord`, `DrugChunkType`, `DrugChunks`,
+   and `IDrugRecordRepository`. `Indexing.Worker` implements the repository
+   through the protected Catalog HTTP API.
+2. ✅ Publish `DrugIngested` when a drug is created/updated — producers are in
+   place: the monolith's `MedicamentRepo` and the Catalog service each write an
+   outbox row in the same transaction as the `Drug` insert; configured
+   background publishers send the event to Service Bus. Remaining future work
+   (does not block this task's completion): no service consumes `DrugIngested`
+   yet. This becomes relevant when Indexing.Worker can use an event-driven
+   trigger instead of only manual/HTTP triggering.
+3. ✅ Implement a verification report (Catalog count vs. Qdrant count, sample
+   similarity) as a separate endpoint or CLI script — complete as a CLI tool
+   (`DrugExplorer.Indexing.VerificationReport`). This avoids adding an
+   unprotected HTTP endpoint to `Indexing.Service` (see item 5 above regarding the
+   lack of authentication) and avoids adding a transitional monolith dependency
+   solely for diagnostics.
+4. Add DLQ replay (manually triggered; automation is not required).
+5. Add health checks and structured logging with correlation IDs.
+6. Write integration tests: duplicate messages, SQL/Service Bus unavailable
+   during processing, malformed message → DLQ, cancellation of a long-running
+   job.
+7. Switch Service Bus authentication to managed identity (relevant only for an
+   actual Azure deployment; can be deferred for a strictly local-only setup).
 
-### Exit criteria (из плана, конкретизировано)
+### Exit criteria (made specific from the plan)
 
-- [x] Индексация выполняется в отдельном процессе (worker), не блокируя API.
-- [x] Повторная обработка одного и того же job не создаёт дублирующих точек в Qdrant.
-- [ ] Worker не содержит project reference на монолит.
-- [ ] `DrugIngested` публикуется и имеет хотя бы одного потребителя.
-- [x] Есть verification-отчёт согласования SQL/Qdrant.
-- [ ] Есть integration-тесты на retry/DLQ/cancellation.
-- [ ] Есть health checks и базовые метрики очереди.
+- [x] Indexing runs in a separate worker process and does not block the API.
+- [x] Reprocessing the same job does not create duplicate points in Qdrant.
+- [x] The worker has no project reference to the monolith.
+- [ ] `DrugIngested` is published and has at least one consumer.
+- [x] A Catalog/Qdrant consistency verification report is available.
+- [ ] Integration tests cover retry/DLQ/cancellation.
+- [ ] Health checks and basic queue metrics are available.
 
 ---
 
-## Фаза 2 — Drug Catalog and Search
+## Phase 2 — Drug Catalog and Search
 
-### Цель
-Выделить каталог препаратов и OpenFDA ingestion в отдельный сервис с собственным
-хранилищем, сохранив HTTP-контракт `/search` без изменений для клиентов.
+### Goal
 
-### Предпосылки из Фазы 1
-- Чанкинг/ingestion-логика уже не должна жить только в монолите (см. задачу 1 Фазы 1).
-- `DrugIngested` уже должен публиковаться хотя бы одним продюсером.
+Extract the drug catalog and OpenFDA ingestion into a separate service with its
+own schema in the shared SQL Server database, while preserving the `/search` HTTP
+contract for clients.
 
-### Задачи
-1. Определить владение данными: `Drugs` переходит под сервис Catalog; монолит и
-   Indexing Worker перестают читать таблицу напрямую и используют API/события.
-2. Вынести `IDrugSearchService`, `IMedicamentSeedService`, OpenFDA-клиент и кэш поиска
-   в новый сервис (`DrugCatalog.Api` или аналогичное имя).
-3. Публиковать `DrugIngested` только после успешного коммита в БД каталога (outbox,
-   как уже реализовано в `Indexing.Api` — переиспользовать паттерн).
-4. Завести отдельную БД (или как минимум отдельную схему) для каталога, если общая
-   SQL Server база пока остаётся общей инфраструктурой.
-5. Прогнать существующий набор запросов через Gateway (как только он появится) и
-   сравнить ответы с монолитом (shadow-сравнение).
+### Current implementation
+
+- 🟡 `DrugExplorer.DrugCatalog.Service` exposes the compatible
+  `GET /api/drugs/search` and `POST /api/drugs/seed-medicaments` endpoints. It
+  reuses the existing tested normalizer, grouping, OpenFDA client/mapping, and
+  seeding implementation; the API response shape and validation limits are
+  preserved.
+- ✅ Catalog records and the `DrugIngested` outbox are stored in the dedicated
+  `DrugCatalog` schema. The Catalog's `/internal/drugs` endpoint is API-key
+  protected and provides stable paging for the indexing worker.
+- ✅ The worker and verification CLI read through the Catalog API and no longer
+  reference the monolith's Persistence project.
+- ❌ The old monolith still serves its own search/seeding routes and writes to
+  `dbo.Drugs`. The Gateway/traffic cutover and retirement of those legacy writes
+  remain pending. The schema backfill script can be rerun before cutover.
+
+### Prerequisites from Phase 1
+
+- Chunking/ingestion logic must no longer live only in the monolith (see Phase 1,
+  task 1).
+- `DrugIngested` must already be published by at least one producer.
+
+### Tasks
+
+1. ✅ Create a service-owned `DrugCatalog` schema and an idempotent backfill from
+   `dbo.Drugs`; move the worker to the Catalog's protected paged API.
+2. 🟡 Expose the existing search and seed behavior from
+   `DrugExplorer.DrugCatalog.Service`. Business logic is currently reused from
+   the monolith projects to avoid a second implementation; remove these project
+   references after the shared code is extracted into a neutral library.
+3. ✅ Publish `DrugIngested` from the Catalog's transactional outbox after the
+   Catalog record commit.
+4. ✅ Use a dedicated schema while SQL Server remains shared infrastructure.
+5. ❌ Route existing client traffic through the Gateway, shadow-compare responses,
+   then stop monolith writes to `dbo.Drugs`.
 
 ### Exit criteria
-- Поведение `/search` идентично монолиту по контракту ответа.
-- Сервис владеет своим хранилищем; никто больше не пишет в таблицу `Drugs` напрямую.
-- `DrugIngested` публикуется каталогом, а не монолитом.
+
+- `/search` behavior matches the monolith's response contract.
+- The Catalog service owns the `DrugCatalog` schema; no other component writes
+  directly to its `Drugs` table.
+- After traffic cutover, `DrugIngested` is published by the Catalog rather than
+  by the monolith.
 
 ---
 
-## Фаза 3 — Semantic Search и RAG
+## Phase 3 — Semantic Search and RAG
 
-### Цель
-Вынести эмбеддинг запроса + векторный ретрив (Semantic Search) и, при наличии
-отдельной потребности в масштабировании, — генерацию ответа (RAG Answering).
-Обе части остаются синхронными HTTP-сервисами (не через Service Bus), так как
-клиенту нужен немедленный ответ.
+### Goal
 
-### Задачи
-1. Вынести `ISemanticSearchService` в отдельный сервис со стабильным HTTP-контрактом;
-   сохранить группировку по `DrugKey` и логику "лучший чанк на препарат".
-2. Решить, нужен ли RAG как отдельный сервис, или его можно оставить вызывающим
-   Semantic Search по HTTP из того же процесса, что и каталог/gateway — критерий:
-   независимые требования к масштабированию/деплою.
-3. Сохранить порог `similarity >= 0.35` и fallback-поведение RAG при отсутствии
-   контекста (не галлюцинировать).
-4. Добавить таймауты, cancellation и health checks зависимостей (Qdrant/Ollama,
-   позже Azure AI Search/Azure OpenAI).
-5. Добавить Azure-адаптеры для `IVectorStore`/`IEmbeddingService`/`IChatCompletionService`
-   только на этом этапе или позже — согласно плану, это отдельная задача, не блокирующая
-   локальную работу сервисов.
+Extract query embedding and vector retrieval (Semantic Search) and, if there is a
+separate scaling need, answer generation (RAG Answering). Both remain synchronous
+HTTP services, not Service Bus flows, because the client needs an immediate
+response.
+
+### Tasks
+
+1. Extract `ISemanticSearchService` into a separate service with a stable HTTP
+   contract; preserve grouping by `DrugKey` and the "best chunk per drug" logic.
+2. Decide whether RAG needs to be a separate service or can call Semantic Search
+   over HTTP from the same process as the Catalog/Gateway. The criterion is
+   whether deployment/scaling needs are independent.
+3. Preserve the `similarity >= 0.35` threshold and RAG fallback behavior when no
+   context is available (do not hallucinate).
+4. Add timeouts, cancellation, and dependency health checks (Qdrant/Ollama, then
+   Azure AI Search/Azure OpenAI).
+5. Add Azure adapters for `IVectorStore`/`IEmbeddingService`/
+   `IChatCompletionService` at this phase or later. Per the plan, this is a
+   separate task that does not block running services locally.
 
 ### Exit criteria
-- API-совместимость и grounding-поведение подтверждены интеграционными тестами.
-- Semantic Search и RAG не зависят от внутренних деталей каталога (только через API).
+
+- API compatibility and grounding behavior are confirmed by integration tests.
+- Semantic Search and RAG do not depend on Catalog internals (only through APIs).
 
 ---
 
-## Фаза 4 — Analytics и ретирмент монолита
+## Phase 4 — Analytics and monolith retirement
 
-### Цель
-Построить read-модели аналитики из событий (`SearchCompleted`, `RagAnswerCompleted`,
-`SeedingCompleted`), затем постепенно отключить соответствующие пути в монолите.
+### Goal
 
-### Задачи
-1. Добавить публикацию `SearchCompleted`/`RagAnswerCompleted` из новых сервисов
-   (Catalog/Semantic Search/RAG) через топик с подпиской Analytics.
-2. Реализовать Analytics-сервис, строящий проекции из этих событий, без синхронной
-   зависимости от user-facing запросов.
-3. Сверить проекции аналитики с текущим `/analytics` эндпоинтом монолита.
-4. Постепенно переключать трафик (feature flag / частичный rollout), следя за
-   ошибками и латентностью; держать путь отката.
-5. Удалить устаревшие пути монолита только после сверки данных и трафика.
+Build analytics read models from events (`SearchCompleted`,
+`RagAnswerCompleted`, `SeedingCompleted`), then gradually retire the corresponding
+monolith paths.
+
+### Tasks
+
+1. Add publication of `SearchCompleted`/`RagAnswerCompleted` from the new
+   services (Catalog/Semantic Search/RAG) through a topic with an Analytics
+   subscription.
+2. Implement an Analytics service that builds projections from these events
+   without a synchronous dependency on user-facing requests.
+3. Compare the projections with the monolith's current `/analytics` endpoint.
+4. Gradually shift traffic (feature flag / partial rollout), monitor errors and
+   latency, and keep a rollback path.
+5. Remove obsolete monolith paths only after data and traffic have been
+   reconciled.
 
 ### Exit criteria
-- Каждый выделенный сервис независимо деплоится и наблюдаем (метрики/логи/трейсинг).
-- Старые пути монолита отключены без потери данных или функциональности.
+
+- Each extracted service can be deployed independently and is observable
+  (metrics/logs/tracing).
+- Old monolith paths are retired without loss of data or functionality.
 
 ---
 
-## Сквозная инфраструктура (нужна к Фазе 2–4, не блокирует Фазу 1)
+## Cross-cutting infrastructure (needed by Phases 2–4; does not block Phase 1)
 
-- Azure AI Search / Azure OpenAI адаптеры за существующими интерфейсами.
-- Azure Key Vault + managed identity вместо connection strings.
-- Application Insights / Azure Monitor: трейсинг, dependency telemetry, алерты.
-- Bicep/Terraform для Service Bus, SQL, AI Search, OpenAI, identities, сети.
+- Azure AI Search / Azure OpenAI adapters behind the existing interfaces.
+- Azure Key Vault + managed identity instead of connection strings.
+- Application Insights / Azure Monitor: tracing, dependency telemetry, alerts.
+- Bicep/Terraform for Service Bus, SQL, AI Search, OpenAI, identities, and
+  networking.
 - CI/CD per service: health probes, resource limits, rollout/rollback.
 
-## Ссылки
-- [Migration plan](microservices-architecture-plan.md) — исходный план, из которого выведены фазы.
-- [Architecture diagrams](microservices-architecture-diagrams.md) — целевые и текущие диаграммы.
-- [Local indexing](local-indexing.md) — фактическая реализация и ограничения Фазы 1.
-- [Azure Service Bus guide](microservices-azure-service-bus-guide.md) — примеры publisher/consumer.
-- [Quick reference](MICROSERVICES-QUICK-REFERENCE.md) — краткая сводка для быстрого обзора.
+## References
+
+- [Migration plan](microservices-architecture-plan.md) — the source plan from
+  which these phases were derived.
+- [Architecture diagrams](microservices-architecture-diagrams.md) — target and
+  current diagrams.
+- [Local indexing](local-indexing.md) — actual implementation and Phase 1
+  limitations.
+- [Azure Service Bus guide](microservices-azure-service-bus-guide.md) —
+  publisher/consumer examples.
+- [Quick reference](MICROSERVICES-QUICK-REFERENCE.md) — concise overview.

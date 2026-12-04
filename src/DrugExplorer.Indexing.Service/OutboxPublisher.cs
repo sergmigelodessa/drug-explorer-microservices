@@ -3,7 +3,7 @@ using Azure.Messaging.ServiceBus;
 using DrugExplorer.Contracts.Indexing;
 using DrugExplorer.Indexing.Shared;
 
-namespace DrugExplorer.Indexing.Api;
+namespace DrugExplorer.Indexing.Service;
 
 public sealed class OutboxPublisher(
     IIndexJobOutbox jobs,

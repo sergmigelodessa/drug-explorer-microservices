@@ -2,9 +2,7 @@ using Azure.Messaging.ServiceBus;
 using DrugExplorer.Indexing.Core;
 using DrugExplorer.Indexing.Shared;
 using DrugExplorer.Indexing.Worker;
-using DrugExplorer.Persistence;
 using DrugExplorer.Providers.DependencyInjection;
-using Microsoft.EntityFrameworkCore;
 
 var builder = Host.CreateApplicationBuilder(args);
 var sql = builder.Configuration.GetConnectionString("Indexing")
@@ -27,8 +25,7 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<ServiceBusClient>().Cr
         MaxConcurrentCalls = 1,
         MaxAutoLockRenewalDuration = TimeSpan.FromHours(24)
     }));
-builder.Services.AddDbContext<DrugExplorerDbContext>(options => options.UseSqlServer(sql));
-builder.Services.AddScoped<IDrugRecordRepository, DrugRecordRepository>();
+builder.Services.AddDrugCatalogRecordRepository(builder.Configuration);
 builder.Services.AddScoped<IIndexBuilder, IndexBuilder>();
 builder.Services.AddDrugExplorerProviders(builder.Configuration);
 builder.Services.AddHostedService<IndexingWorker>();

@@ -42,9 +42,10 @@ flowchart LR
     Catalog -->|DrugIngested| Bus[Azure Service Bus]
     Gateway -->|BuildIndexRequested| Bus
     Bus --> Worker[Knowledge Indexing Worker]
-    Catalog --> SQL[(SQL Server)]
+    Catalog --> SQL[(SQL Server: DrugCatalog schema + indexing job state)]
     Worker --> SQL
     Worker --> Search[(Azure AI Search)]
+    Worker -. paged internal HTTP API .-> Catalog
     Semantic --> Search
     Rag --> Search
     Semantic --> OpenAI[Azure OpenAI Service]
@@ -59,8 +60,8 @@ Search and RAG remain synchronous HTTP requests where callers need immediate res
 ## 3. Local test topology
 
 ```text
-Local API / worker processes
-├── SQL Server (local test database)
+Drug Catalog API / Indexing API / worker processes
+├── SQL Server (DrugCatalog schema + indexing job state)
 ├── Ollama
 │   ├── Embedding model
 │   └── Chat model
@@ -95,7 +96,10 @@ Current layered backend
 Define provider-neutral interfaces and preserve API contracts
         |
         v
-Extract indexing worker; use Qdrant/Ollama for local tests
+Extract Drug Catalog/Search with its own SQL schema
+        |
+        v
+Extract indexing worker; read the Catalog API and use Qdrant/Ollama locally
         |
         v
 Run and verify the required services locally

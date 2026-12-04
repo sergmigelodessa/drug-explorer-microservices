@@ -1,5 +1,5 @@
 using Azure.Messaging.ServiceBus;
-using DrugExplorer.Indexing.Api;
+using DrugExplorer.Indexing.Service;
 using DrugExplorer.Indexing.Shared;
 
 var builder = WebApplication.CreateBuilder(args);

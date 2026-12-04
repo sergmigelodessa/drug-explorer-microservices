@@ -1,131 +1,175 @@
-# Первый локальный срез: асинхронная индексация
+# First Local Slice: Asynchronous Indexing
 
-Этот документ описывает текущую реализацию, а не будущую Azure-архитектуру.
-Мы пока не переносим AI в облако: SQL Server, Ollama и Qdrant работают локально,
-а Azure Service Bus используется только как очередь между двумя локальными процессами.
-Ресурсы Azure этот проект автоматически не создаёт.
+This document describes the current local implementation, not the future Azure
+architecture. SQL Server, Ollama, and Qdrant run locally. The Drug Catalog owns
+drug records in its `DrugCatalog` schema; the indexing API and worker communicate
+through Azure Service Bus, and the worker reads catalog records through the
+Catalog's internal HTTP API. This project does not automatically create Azure
+resources.
 
-## Как проходит запрос
+## How a request is processed
 
-1. `Indexing API` принимает `POST /indexing/jobs`, сохраняет задание в SQL и возвращает
-   `202 Accepted` с `jobId` и адресом проверки состояния. Ответ означает, что задание
-   **сохранено**, а не что индексация завершилась или даже что сообщение уже отправлено.
-2. Фоновый издатель API читает неотправленные задания из той же таблицы и отправляет
-   `BuildIndexRequested` в очередь. После подтверждения отправки он отмечает сообщение
-   опубликованным. При недоступной очереди попытка повторяется примерно через 10 секунд.
-   Поэтому для отправки ожидающих заданий API должен работать.
-3. `Indexing Worker` получает сообщение, читает локальную таблицу `Drugs` страницами,
-   получает embeddings через Ollama и записывает отсутствующие точки в Qdrant.
-   Код формирования чанков и их стабильных идентификаторов используется из существующего
-   backend. Пока новый worker напрямую ссылается на соседние проекты монолита и читает
-   его базу: это переходная зависимость, а не окончательная граница владения данными.
-4. Состояние и итоговые счётчики доступны через `GET /indexing/jobs/{jobId}`.
-   Старый синхронный `/api/drugs/build-vector-index` остаётся без изменений.
+1. `Indexing API` accepts `POST /indexing/jobs`, saves the job to SQL, and returns
+   `202 Accepted` with a `jobId` and a status URL. The response means that the job
+   has been **saved**, not that indexing has finished or even that the message has
+   already been sent.
+2. The API's background publisher reads unpublished jobs from the same table and
+   sends `BuildIndexRequested` to the queue. After the send is acknowledged, it
+   marks the message as published. If the queue is unavailable, the attempt is
+   retried approximately every 10 seconds. Therefore, the API must be running to
+   publish pending jobs.
+3. `Indexing Worker` receives the message, requests drug pages from
+   `DrugExplorer.DrugCatalog.Service` using the protected internal API, obtains
+   embeddings through Ollama, and writes missing points to Qdrant. The
+   chunk-generation logic and stable identifiers are reused from the existing
+   backend. The worker no longer reads the monolith's database directly.
+4. The status and final counters are available through
+   `GET /indexing/jobs/{jobId}`. The old synchronous
+   `/api/drugs/build-vector-index` endpoint remains unchanged.
 
-### Надёжность и границы текущего решения
+### Reliability and current limitations
 
-Создание задания и запись для отправки — одна строка в SQL; отправка в Service Bus
-идёт отдельно. Если API упадёт между отправкой и отметкой в SQL, сообщение может
-быть отправлено повторно с тем же `MessageId`. Worker проверяет состояние задания,
-а точки Qdrant имеют детерминированные идентификаторы. SQL application lock
-сериализует построения, запущенные этим worker, даже при повторной доставке.
-Не запускайте одновременно старый endpoint индексации: он не использует этот lock.
+Creating a job and recording it for publication happen in one SQL row; sending to
+Service Bus happens separately. If the API crashes between sending and marking the
+job as published, the message may be sent again with the same `MessageId`. The
+worker checks the job status, and Qdrant points have deterministic identifiers.
+The SQL application lock serializes builds started by this worker, even after
+redelivery. Do not run the old indexing endpoint at the same time: it does not use
+this lock.
 
-При ошибке worker пишет её в журнал, помечает задание `RetryPending` и повторяет
-обработку с увеличивающейся задержкой. На пятой доставке он помечает его `Failed`
-и отправляет сообщение в dead-letter queue. Для некорректного сообщения DLQ
-используется сразу. Частичная ошибка создания чанков не считается успехом.
-Сообщение подтверждается только после сохранения результата в SQL.
+On failure, the worker logs the error, marks the job `RetryPending`, and retries
+processing with an increasing delay. On the fifth delivery, it marks the job
+`Failed` and sends the message to the dead-letter queue. Invalid messages go to
+the DLQ immediately. A partial chunk-generation failure is not considered a
+success. The message is acknowledged only after the result has been saved to SQL.
 
-Это **at-least-once**, не exactly-once. Например, при потере соединения с SQL или
-долгом отключении worker брокер может сам переместить сообщение в DLQ до обновления
-статуса; тогда он останется `Running` или `RetryPending`. Проверяйте DLQ и журналы.
-Lock сообщения автоматически продлевается максимум на 24 часа; для более долгого
-построения требуется отдельная стратегия. Счётчики относятся к последней попытке:
-чанки, записанные предыдущей попыткой, будут учтены как уже существующие.
-Автоматический replay DLQ и отдельный endpoint повторного запуска пока не сделаны:
-после устранения причины можно создать новое задание.
+This is **at-least-once**, not exactly-once delivery. For example, if the SQL
+connection is lost or the worker is offline for a long time, the broker may move
+the message to the DLQ before the status is updated; the job may then remain
+`Running` or `RetryPending`. Check the DLQ and logs. The message lock is
+automatically renewed for up to 24 hours; longer builds require a separate
+strategy. Counters reflect the latest attempt: chunks written by an earlier
+attempt are counted as already existing. Automatic DLQ replay and a dedicated
+retry endpoint have not been implemented yet; after resolving the cause, create
+a new job.
 
-## Что потребуется
+## Prerequisites
 
-- .NET 10 SDK и соседний каталог `DrugExplorer` с исходным backend: проекты
-  `Application`, `Domain` и `Persistence` подключаются как project references.
-- Локальная база SQL Server с уже применёнными миграциями backend и таблицей `Drugs`.
-- Локальные Ollama (`nomic-embed-text`, размер вектора 768) и Qdrant
-  (коллекция `drug_chunks`, cosine, размер 768). Для запуска Qdrant и Ollama
-  используйте общую инструкцию в корне рабочего каталога `how_to_launch.md`.
-- Namespace Azure Service Bus и **обычная очередь без sessions**. Создайте или
-  выберите их в Azure Portal после согласования подписки, региона, тарифа и расходов.
-  Рекомендуемое имя очереди — `index-builds`. Настройте `Max delivery count` не
-  меньше 5; TTL должен покрывать ожидаемое время простоя. Для локальной проверки
-  выдайте отдельные права Send и Listen, не используйте ключ с правами Manage.
-  Приложения сейчас принимают Service Bus connection string, а не Azure identity.
-  Не помещайте его в репозиторий и не отправляйте в чат.
+- .NET 10 SDK and the adjacent `DrugExplorer` directory containing the existing
+  backend source; the Catalog service reuses its tested `Application`,
+  `Domain`, and `Infrastructure` logic without referencing monolith persistence.
+- A local SQL Server database with the existing backend migrations applied.
+  The Catalog service creates its own `DrugCatalog` schema on startup.
+- A local Catalog API key shared by the Catalog service, indexing worker, and
+  verification report. Supply it through `DrugCatalog__InternalApiKey`; do not
+  commit it or share it in chat.
+- Local Ollama (`nomic-embed-text`, vector size 768) and Qdrant
+  (the `drug_chunks` collection, cosine distance, vector size 768). To run Qdrant
+  and Ollama, use the shared instructions in the workspace root's
+  `how_to_launch.md`.
+- An Azure Service Bus namespace and a **regular queue without sessions**. Create
+  or select them in the Azure portal after confirming the subscription, region,
+  tier, and costs. The recommended queue name is `index-builds`. Set `Max delivery
+  count` to at least 5; the TTL should cover the expected downtime. For local
+  testing, grant separate Send and Listen permissions; do not use a key with
+  Manage permissions. The applications currently accept a Service Bus connection
+  string, not an Azure identity. Do not put it in the repository or send it in
+  chat.
 
-### Создание очереди вручную в Azure Portal
+### Create the queue manually in the Azure portal
 
-Когда будем готовы подключить Azure, в портале сначала выберите подписку,
-группу ресурсов, регион и тариф Service Bus, проверив стоимость. Создайте
-namespace либо откройте уже существующий; дождитесь завершения развёртывания.
-Внутри namespace откройте **Queues** → **+ Queue** и создайте `index-builds`:
-sessions не включайте, максимальное число доставок поставьте не меньше 5,
-TTL выберите с учётом допустимого времени простоя. Текущему срезу нужна одна
-очередь; дополнительные очереди заранее создавать не требуется.
+When ready to connect Azure, first select a subscription, resource group, region,
+and Service Bus tier in the portal, after checking the cost. Create a namespace or
+open an existing one, then wait for deployment to complete. In the namespace,
+open **Queues** → **+ Queue** and create `index-builds`: leave sessions disabled,
+set the maximum delivery count to at least 5, and choose a TTL that accounts for
+the acceptable downtime. This slice needs one queue; there is no need to create
+additional queues in advance.
 
-Для локального запуска подготовьте отдельные SAS-политики с минимальными правами:
-Send для API и Listen для worker. Строки подключения считайте секретами и
-передавайте только в соответствующее окружение процесса. Значение
-`ServiceBus__ConnectionString` в двух окнах может отличаться из-за разных прав;
-имя очереди и SQL-база должны совпадать. После настройки проверьте доступность
-очереди из локальной сети и убедитесь, что создание задания действительно привело
-к обработке и записи точек, а не только к ответу `202`. При создании ресурсов
-в Azure может начисляться плата; данный репозиторий их не разворачивает.
+For local runs, prepare separate SAS policies with minimum permissions: Send for
+the indexing API and Listen for the worker. If publishing `DrugIngested` from the
+Catalog service, configure a separate queue and a separate Send-only policy; do
+not use `index-builds`, which expects `BuildIndexRequested`. Treat connection
+strings as secrets and provide them only through the relevant process
+environment. The value of `ServiceBus__ConnectionString` may differ between the
+indexing API and worker because their permissions differ; the queue name and
+indexing job database must match. Azure resources may incur charges; this
+repository does not deploy them.
 
-## Подготовка
+## Setup
 
-Команды выполняются из каталога `DrugExplorer.Microservices` в PowerShell.
-Один раз добавьте таблицу заданий в **ту же** базу, где находится `Drugs`:
+Run commands from the `DrugExplorer.Microservices` directory in PowerShell. The
+Catalog schema and outbox are initialized by `DrugExplorer.DrugCatalog.Service`.
+After starting that service for the first time, backfill existing `dbo.Drugs`
+records into the new schema with the idempotent script:
 
 ```powershell
-sqlcmd -S localhost -d <имя-базы> -E -C -b -i .\scripts\indexing-jobs.sql
+sqlcmd -S localhost -d <database-name> -E -C -b -i .\scripts\migrate-drugs-to-catalog.sql
 ```
 
-Это пример с Windows-аутентификацией и доверием локальному сертификату SQL.
-Подставьте свой сервер и способ аутентификации. Скрипт создаёт только
-`dbo.IndexingJobs`; при отсутствии прав DDL попросите администратора применить его.
-Оба процесса должны использовать одну и ту же базу и одну и ту же очередь.
-Приложения не запускают миграции монолита и не применяют этот скрипт автоматически.
+Run this before using Catalog search/seeding or starting indexing. The script
+copies records by ID, skips duplicate OpenFDA IDs, and leaves the monolith's
+`dbo.Drugs` table unchanged. It is safe to rerun before cutover to copy any
+additional legacy rows.
 
-Перед запуском установите в **каждом** PowerShell-окне переменные окружения:
+Create the indexing jobs table in the same SQL Server database:
 
 ```powershell
-$env:ConnectionStrings__Indexing = '<локальная строка подключения SQL>'
-$env:ServiceBus__ConnectionString = '<строка подключения Service Bus>'
+sqlcmd -S localhost -d <database-name> -E -C -b -i .\scripts\indexing-jobs.sql
+```
+
+This example uses Windows authentication and trusts the local SQL certificate.
+Substitute your server and authentication method. The script creates only
+`dbo.IndexingJobs`; if you do not have DDL permissions, ask an administrator to
+apply it. The Catalog connection and indexing job connection should point to the
+same local database for this setup. The applications do not run the monolith's
+migrations or apply the backfill script automatically.
+
+Before starting, set the following variables in the Catalog service window:
+
+```powershell
+$env:ConnectionStrings__DrugCatalog = '<local SQL connection string>'
+$env:DrugCatalog__InternalApiKey = '<local shared API key>'
+dotnet run --project .\src\DrugExplorer.DrugCatalog.Service --urls http://localhost:5050
+```
+
+Set the indexing variables in the Indexing API and worker windows:
+
+```powershell
+$env:ConnectionStrings__Indexing = '<local SQL connection string>'
+$env:ServiceBus__ConnectionString = '<Service Bus connection string>'
 $env:ServiceBus__QueueName = 'index-builds'
 ```
 
-Не сохраняйте реальные значения в файлах проекта, истории команд или журнале.
-SQL-учётной записи нужны чтение `Drugs`, чтение/запись `IndexingJobs` и доступ
-к `sp_getapplock`. Для API достаточно доступа к таблице заданий; для worker также
-нужен доступ к таблице препаратов. Конфигурация локальных провайдеров находится
-в `src/DrugExplorer.Indexing.Worker/appsettings.json`; менять модель embeddings
-без соответствующей новой коллекции и размера вектора нельзя.
+Set `DrugCatalog__InternalApiKey` to the same local key in the **worker**
+environment; the Indexing API does not call the Catalog API. The worker's
+`DrugCatalog:BaseUrl` defaults to `http://localhost:5050/`.
 
-## Запуск и проверка
+Do not save real values in project files, command history, or logs. The Catalog
+SQL account needs read/write access to `DrugCatalog.Drugs` and
+`DrugCatalog.DrugIngestedOutboxMessages`, plus DDL permissions for its first
+startup. The indexing account needs read/write access to `dbo.IndexingJobs` and
+permission to use `sp_getapplock`; it does not need direct access to drug tables.
+Local provider configuration is in `src/DrugExplorer.Indexing.Worker/appsettings.json`;
+do not change the embedding model without also creating a collection with the
+corresponding vector size.
 
-В первом окне:
+## Run and verify
+
+Run the Catalog service as described above and leave it running. In another
+window, start the indexing API:
 
 ```powershell
-dotnet run --project .\src\DrugExplorer.Indexing.Api --urls http://localhost:5040
+dotnet run --project .\src\DrugExplorer.Indexing.Service --urls http://localhost:5040
 ```
 
-Во втором, с теми же переменными окружения:
+In a third window, with the indexing and Catalog API key variables:
 
 ```powershell
 dotnet run --project .\src\DrugExplorer.Indexing.Worker
 ```
 
-В третьем окне создайте и проверьте задание:
+In a fourth window, create and check a job:
 
 ```powershell
 $job = Invoke-RestMethod -Method Post -Uri http://localhost:5040/indexing/jobs
@@ -133,64 +177,68 @@ $job.jobId
 Invoke-RestMethod "http://localhost:5040/indexing/jobs/$($job.jobId)"
 ```
 
-Возможные состояния: `Pending` (сохранено, ожидает worker), `Running`,
-`RetryPending`, `Completed`, `Failed`. Поле `publishedAtUtc` показывает,
-подтверждена ли отправка в очередь. `Completed` означает отсутствие ошибок чанков
-в последней попытке; если таблица `Drugs` пуста, успешно завершится и пустая работа.
-Проверяйте количество точек в Qdrant и логи worker, а не только HTTP-ответ.
+Possible states are `Pending` (saved, waiting for the worker), `Running`,
+`RetryPending`, `Completed`, and `Failed`. The `publishedAtUtc` field indicates
+whether sending to the queue has been acknowledged. `Completed` means there were
+no chunk errors in the latest attempt; if the Catalog contains no drug records, an empty
+job will also complete successfully. Check the number of points in Qdrant and the
+worker logs, not just the HTTP response.
 
-API пока не имеет аутентификации и предназначен только для локального интерфейса
-`localhost`. Не открывайте его в сеть. При остановке API уже отправленные сообщения
-обрабатываются worker, но новые сообщения из outbox не публикуются до его запуска.
-Данные заданий сохраняются при перезапуске обоих процессов.
+`Indexing.Service` currently has no authentication and is intended only for the
+local `localhost` interface. Do not expose it to the network. The Catalog's
+internal page API requires the shared API key. If the indexing API is stopped,
+already-sent messages are still processed by the worker, but new messages in the
+outbox are not published until the API starts again. Job data is retained when
+either process restarts.
 
-## Verification-отчёт (SQL vs Qdrant)
+## Verification report (Catalog vs. Qdrant)
 
-`DrugExplorer.Indexing.VerificationReport` — отдельный CLI-инструмент, который
-сверяет ожидаемое количество чанков в SQL (по той же логике извлечения чанков,
-что и worker) с фактическим количеством точек в Qdrant, выборочно проверяет
-сохранённые векторы на некорректные значения (NaN/Infinity, нулевой вектор,
-несовпадение размерности) и выполняет несколько эталонных similarity-запросов
-для визуальной проверки релевантности. Это read-only диагностика, она не
-изменяет ни SQL, ни Qdrant.
+`DrugExplorer.Indexing.VerificationReport` is a standalone CLI tool that compares
+the expected number of Catalog chunks (using the same chunk-extraction logic as the
+worker) with the actual number of points in Qdrant. It samples stored vectors to
+check for invalid values (NaN/Infinity, zero vectors, or dimension mismatches) and
+runs several reference similarity queries for a visual relevance check. This is
+read-only diagnostics; it does not modify SQL or Qdrant.
 
-Перед запуском установите переменные окружения (только SQL нужен, Service Bus — нет):
+Before running, ensure the Catalog service is running and set the shared API key
+(SQL and Service Bus are not required):
 
 ```powershell
-$env:ConnectionStrings__Indexing = '<локальная строка подключения SQL>'
+$env:DrugCatalog__InternalApiKey = '<local shared API key>'
 ```
 
-Запуск с текстовым выводом:
+Run with text output:
 
 ```powershell
 dotnet run --project .\src\DrugExplorer.Indexing.VerificationReport
 ```
 
-Запуск с JSON-выводом (для скриптов/CI):
+Run with JSON output (for scripts/CI):
 
 ```powershell
 dotnet run --project .\src\DrugExplorer.Indexing.VerificationReport -- --json
 ```
 
-Инструмент завершает работу с кодом возврата `0`, если количество чанков
-совпадает и выборка векторов здорова (`IsHealthy`), и с ненулевым кодом —
-если есть расхождение, некорректные embeddings или неверная размерность.
-Конфигурация провайдеров (`Qdrant`, `Ollama`) берётся из
-`src/DrugExplorer.Indexing.VerificationReport/appsettings.json` и должна
-совпадать с конфигурацией worker, иначе сравнение будет некорректным.
+The tool exits with code `0` if the chunk counts match and the sampled vectors are
+healthy (`IsHealthy`); it exits with a non-zero code if there is a discrepancy,
+invalid embeddings, or an incorrect vector dimension. Provider configuration
+(`Qdrant`, `Ollama`) is read from
+`src/DrugExplorer.Indexing.VerificationReport/appsettings.json` and must match
+the worker's configuration, or the comparison will be invalid.
 
-## Тесты
+## Tests
 
 ```powershell
 dotnet restore .\DrugExplorer.Microservices.sln --source https://api.nuget.org/v3/index.json
 dotnet test .\DrugExplorer.Microservices.sln --no-restore
 ```
 
-Автоматические тесты не требуют Azure Service Bus. Проверка реальной доставки
-в Azure, состояния DLQ и полного пути через живые SQL/Ollama/Qdrant выполняется
-отдельно после настройки ресурсов. Azure OpenAI и Azure AI Search пока не реализованы.
+Automated tests do not require Azure Service Bus or live Azure services.
+Verification of real delivery in Azure, DLQ state, and the complete flow through
+live SQL/Ollama/Qdrant is done separately after resources are configured. Azure
+OpenAI and Azure AI Search have not yet been implemented.
 
-При сборке может появляться предупреждение NuGet об уязвимых транзитивных
-пакетах в существующем проекте `DrugExplorer.Persistence`. В зависимости
-нового worker включены исправленные версии этих пакетов, но предупреждение
-относится к самостоятельной сборке старого проекта и требует отдельного обновления.
+During builds, NuGet may warn about vulnerable transitive packages in the
+existing `DrugExplorer.Persistence` project. The new worker's dependencies
+include fixed versions of these packages, but the warning relates to building
+the old project independently and requires a separate update.

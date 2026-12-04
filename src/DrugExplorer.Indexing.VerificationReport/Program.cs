@@ -1,22 +1,13 @@
 ﻿using System.Text.Json;
 using DrugExplorer.Indexing.Core;
-using DrugExplorer.Indexing.VerificationReport;
-using DrugExplorer.Persistence;
+using DrugExplorer.Indexing.Shared;
 using DrugExplorer.ProviderAbstractions.Interfaces;
 using DrugExplorer.Providers.DependencyInjection;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
-var sql = builder.Configuration.GetConnectionString("Indexing")
-    ?? throw new InvalidOperationException("ConnectionStrings:Indexing is required.");
-if (string.IsNullOrWhiteSpace(sql))
-    throw new InvalidOperationException("ConnectionStrings:Indexing must not be empty.");
-
-builder.Services.AddDbContext<DrugExplorerDbContext>(options => options.UseSqlServer(sql));
-builder.Services.AddScoped<IDrugRecordRepository, DrugRecordRepository>();
+builder.Services.AddDrugCatalogRecordRepository(builder.Configuration);
 builder.Services.AddScoped<IVerificationReportBuilder, VerificationReportBuilder>();
 builder.Services.AddDrugExplorerProviders(builder.Configuration);
 
@@ -39,13 +30,13 @@ return;
 
 static void PrintReport(VerificationReport report)
 {
-    Console.WriteLine("=== DrugExplorer SQL vs Qdrant verification report ===");
+    Console.WriteLine("=== DrugExplorer Catalog vs Qdrant verification report ===");
     Console.WriteLine($"Generated at (UTC): {report.GeneratedAtUtc:O}");
     Console.WriteLine();
 
     Console.WriteLine("-- Counts --");
-    Console.WriteLine($"Drugs scanned (SQL):           {report.SqlDrugsScanned}");
-    Console.WriteLine($"Expected chunk count (SQL):    {report.SqlExpectedChunkCount}");
+    Console.WriteLine($"Drugs scanned (Catalog):        {report.SqlDrugsScanned}");
+    Console.WriteLine($"Expected chunk count (Catalog): {report.SqlExpectedChunkCount}");
     Console.WriteLine($"Qdrant point count:            {report.QdrantPointCount}");
     Console.WriteLine($"Counts match:                  {(report.SqlExpectedChunkCount == report.QdrantPointCount ? "yes" : "NO")}");
     Console.WriteLine();

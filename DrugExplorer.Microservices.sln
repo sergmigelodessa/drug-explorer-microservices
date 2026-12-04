@@ -27,7 +27,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Providers.Depe
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Shared", "src\DrugExplorer.Indexing.Shared\DrugExplorer.Indexing.Shared.csproj", "{4663E4A4-B540-4BA5-ACF8-4BD46C53E0FF}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Api", "src\DrugExplorer.Indexing.Api\DrugExplorer.Indexing.Api.csproj", "{5598CBD6-A944-4036-ACE0-D0D196AEFC8E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Service", "src\DrugExplorer.Indexing.Service\DrugExplorer.Indexing.Service.csproj", "{5598CBD6-A944-4036-ACE0-D0D196AEFC8E}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Worker", "src\DrugExplorer.Indexing.Worker\DrugExplorer.Indexing.Worker.csproj", "{9B1DF009-0051-4F3C-A472-8D6216915BC0}"
 EndProject
@@ -37,7 +37,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Domain", "..\D
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Application", "..\DrugExplorer\src\DrugExplorer.Application\DrugExplorer.Application.csproj", "{844261DE-265A-4198-895A-A73EE2D02EEA}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Api.Tests", "tests\DrugExplorer.Indexing.Api.Tests\DrugExplorer.Indexing.Api.Tests.csproj", "{D94A4979-DA21-46BF-A2E0-F65BAA9A0186}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Service.Tests", "tests\DrugExplorer.Indexing.Service.Tests\DrugExplorer.Indexing.Service.Tests.csproj", "{D94A4979-DA21-46BF-A2E0-F65BAA9A0186}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Worker.Tests", "tests\DrugExplorer.Indexing.Worker.Tests\DrugExplorer.Indexing.Worker.Tests.csproj", "{B32167D0-5DD4-4423-8EC7-25BF36410896}"
 EndProject
@@ -46,6 +46,12 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.Core.Tests", "tests\DrugExplorer.Indexing.Core.Tests\DrugExplorer.Indexing.Core.Tests.csproj", "{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Indexing.VerificationReport", "src\DrugExplorer.Indexing.VerificationReport\DrugExplorer.Indexing.VerificationReport.csproj", "{3C5E68BD-90F9-4C76-A696-085A128E25FE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.DrugCatalog.Service", "src\DrugExplorer.DrugCatalog.Service\DrugExplorer.DrugCatalog.Service.csproj", "{BA081716-6871-453B-982C-EB00D805888C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.Infrastructure", "..\DrugExplorer\src\DrugExplorer.Infrastructure\DrugExplorer.Infrastructure.csproj", "{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DrugExplorer.DrugCatalog.Service.Tests", "tests\DrugExplorer.DrugCatalog.Service.Tests\DrugExplorer.DrugCatalog.Service.Tests.csproj", "{3728B8A3-D7E1-4789-87DA-A3EF794908E0}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -297,6 +303,42 @@ Global
 		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x64.Build.0 = Release|Any CPU
 		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x86.ActiveCfg = Release|Any CPU
 		{3C5E68BD-90F9-4C76-A696-085A128E25FE}.Release|x86.Build.0 = Release|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Debug|x64.Build.0 = Debug|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Debug|x86.Build.0 = Debug|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Release|x64.ActiveCfg = Release|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Release|x64.Build.0 = Release|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Release|x86.ActiveCfg = Release|Any CPU
+		{BA081716-6871-453B-982C-EB00D805888C}.Release|x86.Build.0 = Release|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Debug|x64.Build.0 = Debug|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Debug|x86.Build.0 = Debug|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Release|x64.ActiveCfg = Release|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Release|x64.Build.0 = Release|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Release|x86.ActiveCfg = Release|Any CPU
+		{02F02872-C9F6-4623-A25D-CC7DC2F9ECBB}.Release|x86.Build.0 = Release|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Debug|x64.Build.0 = Debug|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Debug|x86.Build.0 = Debug|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Release|x64.ActiveCfg = Release|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Release|x64.Build.0 = Release|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Release|x86.ActiveCfg = Release|Any CPU
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -319,5 +361,7 @@ Global
 		{D8B8325C-C8A3-421F-B248-DE40111A0150} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{3D1C04EE-DDA6-4852-A2BA-ABC6941BA808} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{3C5E68BD-90F9-4C76-A696-085A128E25FE} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{BA081716-6871-453B-982C-EB00D805888C} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{3728B8A3-D7E1-4789-87DA-A3EF794908E0} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

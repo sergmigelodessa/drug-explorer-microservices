@@ -1,11 +1,11 @@
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using DrugExplorer.Contracts.Indexing;
-using DrugExplorer.Indexing.Api;
+using DrugExplorer.Indexing.Service;
 using DrugExplorer.Indexing.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace DrugExplorer.Indexing.Api.Tests;
+namespace DrugExplorer.Indexing.Service.Tests;
 
 [TestClass]
 public sealed class OutboxPublisherTests

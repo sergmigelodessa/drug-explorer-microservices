@@ -6,7 +6,7 @@ The local development and test profile uses Qdrant and Ollama. They are local-on
 
 This guide is split in two parts:
 
-- **Part 1** documents the Service Bus usage that is actually implemented today (Phase 1 — asynchronous indexing). Names, types, and configuration keys here match the code in `src/DrugExplorer.Indexing.Api`, `src/DrugExplorer.Indexing.Worker`, `src/DrugExplorer.Indexing.Shared`, and `src/DrugExplorer.Contracts`.
+- **Part 1** documents the Service Bus usage that is actually implemented today (Phase 1 — asynchronous indexing). Names, types, and configuration keys here match the code in `src/DrugExplorer.Indexing.Service`, `src/DrugExplorer.Indexing.Worker`, `src/DrugExplorer.Indexing.Shared`, and `src/DrugExplorer.Contracts`.
 - **Part 2** sketches the fan-out messaging planned for later phases (Analytics, Phase 4 of [microservices-architecture-plan.md](microservices-architecture-plan.md)). It is illustrative target guidance, not implemented yet; treat class and topic names there as a proposal, not a contract.
 
 See [local indexing](local-indexing.md) for the full operational runbook and [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md) for phase status. Run tests locally only. Use local Qdrant/Ollama for local provider integration tests and local fakes/mocks for Azure adapter tests; the test suite must not require live Azure services.
@@ -50,14 +50,14 @@ public sealed record DrugIngested
 }
 ```
 
-> `DrugIngested` is defined and tested for serialization (`tests/DrugExplorer.Contracts.Tests`) but has no producer yet — see the Phase 1 gaps in [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md). When a producer is added, reuse the same queue-based, competing-consumer pattern below unless a second consumer group is introduced, in which case switch that message to a topic/subscription.
+> `DrugIngested` is produced by `DrugExplorer.DrugCatalog.Service` through its SQL outbox and is covered by contract serialization tests (`tests/DrugExplorer.Contracts.Tests`). It has no consumer yet. Configure a dedicated queue for it; do not send it to the `index-builds` queue, whose worker expects `BuildIndexRequested`.
 
 ### 1.3 Publishing: SQL outbox, not a generic event publisher
 
-`DrugExplorer.Indexing.Api` never calls Service Bus directly from the HTTP request. `POST /indexing/jobs` writes one row to SQL (`IndexJobStore`) and returns `202 Accepted`. A background `OutboxPublisher` reads unpublished jobs and sends them:
+`DrugExplorer.Indexing.Service` never calls Service Bus directly from the HTTP request. `POST /indexing/jobs` writes one row to SQL (`IndexJobStore`) and returns `202 Accepted`. A background `OutboxPublisher` reads unpublished jobs and sends them:
 
 ```csharp
-// src/DrugExplorer.Indexing.Api/OutboxPublisher.cs (simplified)
+// src/DrugExplorer.Indexing.Service/OutboxPublisher.cs (simplified)
 public sealed class OutboxPublisher(
     IIndexJobOutbox jobs, ServiceBusSender sender, ILogger<OutboxPublisher> logger) : BackgroundService
 {
@@ -120,11 +120,11 @@ Qdrant point IDs are deterministic (derived from `DrugKey` + `ChunkType`), so re
 - On the 5th delivery attempt the job is marked `Failed` and the message is dead-lettered with reason `IndexingFailed`.
 - A structurally invalid message (wrong schema version, mismatched IDs, bad JSON) is dead-lettered immediately with reason `InvalidContract`, without retrying.
 - The message is completed only after the SQL job row is marked `Completed` — never before the database write succeeds.
-- There is currently no automated dead-letter replay; see the open gap in [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md#фаза-1--асинхронная-индексация-текущий-фокус).
+- There is currently no automated dead-letter replay; see the open gap in [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md#phase-1--asynchronous-indexing-current-focus).
 
 ### 1.6 Configuration
 
-Matches `src/DrugExplorer.Indexing.Api/appsettings.json` and `src/DrugExplorer.Indexing.Worker/appsettings.json`:
+Matches `src/DrugExplorer.Indexing.Service/appsettings.json` and `src/DrugExplorer.Indexing.Worker/appsettings.json`:
 
 ```json
 {
