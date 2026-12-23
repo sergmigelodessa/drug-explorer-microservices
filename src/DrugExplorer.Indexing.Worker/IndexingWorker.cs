@@ -3,11 +3,12 @@ using Azure.Messaging.ServiceBus;
 using DrugExplorer.Contracts.Indexing;
 using DrugExplorer.Indexing.Core;
 using DrugExplorer.Indexing.Shared;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DrugExplorer.Indexing.Worker;
 
 public sealed class IndexingWorker(
-    ServiceBusProcessor processor,
+    [FromKeyedServices("Indexing")] ServiceBusProcessor processor,
     IIndexJobStore jobs,
     IServiceScopeFactory scopes,
     IIndexingLock indexingLock,

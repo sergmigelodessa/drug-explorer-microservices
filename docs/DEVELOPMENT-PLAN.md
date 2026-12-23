@@ -23,7 +23,7 @@ document as tasks are completed and service boundaries change.
 | Phase | Name | Status | Key outcome |
 |---|---|---|---|
 | 0 | Baseline and contracts | 🟡 Partial | Event contracts and metrics are partially in place |
-| 1 | Asynchronous indexing | 🟡 Partial | API + Worker run locally through Service Bus, but still depend on the monolith |
+| 1 | Asynchronous indexing | 🟡 Partial | Full-build and DrugIngested consumers are implemented; operational hardening and integration tests remain |
 | 2 | Drug Catalog and Search | 🟡 Partial | Catalog API and owned SQL schema exist; legacy traffic cutover remains |
 | 3 | Semantic Search and RAG | ❌ Not started | Extract Semantic Search and RAG as separate services |
 | 4 | Analytics and retirement | ❌ Not started | Event-driven projections and retirement of old monolith paths |
@@ -85,7 +85,7 @@ the migration plan (section 6, Phase 1) and the implementation described in
 | Plan item | Status | Details |
 |---|---|---|
 | Extract ingestion/build-index into a worker | ✅ | `src/DrugExplorer.Indexing.Worker` reads paged records through the Catalog API, embeds through Ollama, and writes to Qdrant |
-| `BuildIndexRequested` and `DrugIngested` messages | ✅ | `BuildIndexRequested` is used in the API→Worker flow; both the monolith and Drug Catalog can publish `DrugIngested` through transactional outboxes. There is no consumer yet |
+| `BuildIndexRequested` and `DrugIngested` messages | ✅ | The worker consumes full-build requests and DrugIngested events from separate queues; both the monolith and Catalog can publish DrugIngested through transactional outboxes |
 | Idempotency | ✅ | Deterministic Qdrant point IDs plus a SQL application lock (`sp_getapplock`) serialize builds for the same job |
 | Retry with backoff | ✅ | The worker marks the job `RetryPending` and retries with an increasing delay |
 | Dead-letter handling | ✅ | On the 5th delivery, the job is marked `Failed` and the message goes to the DLQ; invalid messages go to the DLQ immediately |
@@ -110,7 +110,8 @@ the migration plan (section 6, Phase 1) and the implementation described in
    - ❌ The monolith remains a legacy writer to `dbo.Drugs` until traffic and
      ingestion are cut over; re-run the backfill before cutover to capture later
      legacy writes.
-2. **`DrugIngested` has no consumer** — producers are in place: the monolith's
+2. **`DrugIngested` consumer implemented; live broker verification remains** —
+   producers are in place: the monolith's
    `MedicamentRepo.InsertAsync`/`AddRangeAsync` (called by
    `MedicamentSeedService`, i.e. Process 1, "OpenFDA → SQL", not by
    `DrugKnowledgeIngestionService`, which is a separate legacy ingestion
@@ -121,10 +122,14 @@ the migration plan (section 6, Phase 1) and the implementation described in
    new Catalog service also publishes its own outbox entries. Publication is
    enabled only when
    `ServiceBus:ConnectionString`/`ServiceBus:DrugIngestedQueueName` are set;
-   otherwise, events accumulate in the outbox. Remaining work: no service
-   consumes `DrugIngested` yet. The natural consumer is Indexing.Worker,
-   which would enable event-driven rather than only manual/HTTP-triggered
-   reindexing — see Phase 2.
+   otherwise, events accumulate in the outbox. `Indexing.Worker` now consumes
+   events from its separately configured queue, retrieves matching records
+   through the Catalog's protected internal API, and refreshes deterministic
+   Qdrant points. Duplicate delivery repeats the same upserts; failures are
+   retried and eventually dead-lettered. Live Service Bus delivery, outage, and
+   DLQ behavior still require environment-level testing. Events produced by the
+   legacy monolith can only be consumed after their matching records exist in
+   the Catalog; unmatched events are dead-lettered rather than acknowledged.
 3. **Verification report** (an item from `qdrant-migration.md`): compare Catalog
    vs. Qdrant counts, check for invalid
    embeddings, and run sample similarity queries.
@@ -158,13 +163,12 @@ the migration plan (section 6, Phase 1) and the implementation described in
    `Indexing.Core` contains its own `DrugRecord`, `DrugChunkType`, `DrugChunks`,
    and `IDrugRecordRepository`. `Indexing.Worker` implements the repository
    through the protected Catalog HTTP API.
-2. ✅ Publish `DrugIngested` when a drug is created/updated — producers are in
-   place: the monolith's `MedicamentRepo` and the Catalog service each write an
-   outbox row in the same transaction as the `Drug` insert; configured
-   background publishers send the event to Service Bus. Remaining future work
-   (does not block this task's completion): no service consumes `DrugIngested`
-   yet. This becomes relevant when Indexing.Worker can use an event-driven
-   trigger instead of only manual/HTTP triggering.
+2. ✅ Publish and consume `DrugIngested` — the monolith's `MedicamentRepo` and
+   the Catalog service write outbox rows in the same transaction as the `Drug`
+   insert; configured publishers send the event to Service Bus. The worker now
+   consumes events from a dedicated queue, indexes matching Catalog records,
+   and upserts deterministic Qdrant points. Live Service Bus delivery and
+   failure-path integration testing remain outstanding.
 3. ✅ Implement a verification report (Catalog count vs. Qdrant count, sample
    similarity) as a separate endpoint or CLI script — complete as a CLI tool
    (`DrugExplorer.Indexing.VerificationReport`). This avoids adding an
@@ -177,7 +181,7 @@ the migration plan (section 6, Phase 1) and the implementation described in
 5. Add health checks and structured logging with correlation IDs.
 6. Write integration tests: duplicate messages, SQL/Service Bus unavailable
    during processing, malformed message → DLQ, cancellation of a long-running
-   job.
+   job, and Catalog outbox → DrugIngested consumer delivery.
 7. Switch Service Bus authentication to managed identity (relevant only for an
    actual Azure deployment; can be deferred for a strictly local-only setup).
 
@@ -186,7 +190,8 @@ the migration plan (section 6, Phase 1) and the implementation described in
 - [x] Indexing runs in a separate worker process and does not block the API.
 - [x] Reprocessing the same job does not create duplicate points in Qdrant.
 - [x] The worker has no project reference to the monolith.
-- [ ] `DrugIngested` is published and has at least one consumer.
+- [x] `DrugIngested` is published and consumed by Indexing.Worker; live Service
+  Bus integration verification remains outstanding.
 - [x] A Catalog/Qdrant consistency verification report is available.
 - [ ] Integration tests cover retry/DLQ/cancellation.
 - [ ] Health checks and basic queue metrics are available.

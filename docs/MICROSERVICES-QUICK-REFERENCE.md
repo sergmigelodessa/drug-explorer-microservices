@@ -69,4 +69,7 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 
 ## First recommended slice
 
-Verify the Catalog backfill and existing search behavior, then route traffic through a Gateway and retire monolith writes only after the new Catalog path is reconciled.
+Validate the Catalog backfill and search behavior, then integration-test the
+Catalog outbox → `DrugIngested` consumer flow (including retries and DLQ
+handling). Proceed to Gateway shadow traffic and monolith-write retirement only
+after Catalog data and indexing are reconciled.

@@ -89,6 +89,34 @@ public sealed class CatalogDrugRepositoryTests
         Assert.AreEqual("First purpose", page[0].Purpose);
     }
 
+    [TestMethod]
+    public async Task GetCatalogDrugsByDrugKeyAsyncMatchesNormalizedGenericAndBrandNames()
+    {
+        await using var context = CreateContext();
+        context.Drugs.AddRange(
+            new DrugExplorer.DrugCatalog.Service.Models.CatalogDrug
+            {
+                Id = Guid.NewGuid(),
+                GenericName = " Aspirin ",
+                BrandName = "Example",
+                Purpose = "Target"
+            },
+            new DrugExplorer.DrugCatalog.Service.Models.CatalogDrug
+            {
+                Id = Guid.NewGuid(),
+                GenericName = "Aspirin",
+                BrandName = "Other",
+                Purpose = "Unrelated"
+            });
+        await context.SaveChangesAsync();
+        var repository = new CatalogDrugRepository(context);
+
+        var records = await repository.GetCatalogDrugsByDrugKeyAsync("aspirin|example", CancellationToken.None);
+
+        Assert.HasCount(1, records);
+        Assert.AreEqual("Target", records[0].Purpose);
+    }
+
     private static DrugCatalogDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<DrugCatalogDbContext>()

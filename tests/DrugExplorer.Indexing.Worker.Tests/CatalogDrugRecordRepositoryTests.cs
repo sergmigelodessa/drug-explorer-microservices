@@ -23,6 +23,20 @@ public sealed class CatalogDrugRecordRepositoryTests
         Assert.AreEqual("Pain relief", page[0].Purpose);
     }
 
+    [TestMethod]
+    public async Task GetByDrugKeyAsyncRequestsTheTargetedCatalogRecords()
+    {
+        var handler = new StubHandler();
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://catalog/") };
+        var repository = new CatalogDrugRecordRepository(client);
+
+        var drugs = await repository.GetByDrugKeyAsync("aspirin|example", CancellationToken.None);
+
+        Assert.AreEqual("/internal/drugs/by-key?drugKey=aspirin%7Cexample", handler.RequestUri?.PathAndQuery);
+        Assert.HasCount(1, drugs);
+        Assert.AreEqual("Pain relief", drugs[0].Purpose);
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         public Uri? RequestUri { get; private set; }

@@ -23,4 +23,15 @@ public sealed class InternalDrugsController(ICatalogDrugRepository repository) :
         var items = await repository.GetCatalogPageAsync(skip, take, cancellationToken);
         return Ok(new DrugCatalogPage(items));
     }
+
+    [HttpGet("by-key")]
+    [ProducesResponseType<DrugCatalogPage>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<DrugCatalogPage>> GetByDrugKey(
+        [FromQuery] string drugKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(drugKey);
+        var items = await repository.GetCatalogDrugsByDrugKeyAsync(drugKey, cancellationToken);
+        return Ok(new DrugCatalogPage(items));
+    }
 }

@@ -119,6 +119,13 @@ public sealed class VerificationReportBuilderTests
     {
         public Task<IReadOnlyList<DrugRecord>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DrugRecord>>(drugs.Skip(skip).Take(take).ToList());
+
+        public Task<IReadOnlyList<DrugRecord>> GetByDrugKeyAsync(
+            string drugKey,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DrugRecord>>(drugs
+                .Where(drug => DrugChunks.BuildDrugKey(drug.GenericName, drug.BrandName) == drugKey)
+                .ToList());
     }
 
     private sealed class FakeEmbeddings : IEmbeddingService

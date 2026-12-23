@@ -100,9 +100,59 @@ public sealed class IndexingWorkerTests
         Assert.AreEqual("Pending", store.Job.Status);
     }
 
+    [TestMethod]
+    public async Task DrugIngestedEventRefreshesThatDrugAndAcknowledgesAfterSuccess()
+    {
+        var builder = new FakeBuilder { Fail = false };
+        using var services = Services(builder);
+        var receiver = new FakeReceiver();
+        var worker = NewDrugIngestedWorker(services);
+
+        await worker.ProcessMessageAsync(DrugIngestedArgs(receiver));
+
+        Assert.IsTrue(builder.DrugCalled);
+        Assert.AreEqual("aspirin|example", builder.DrugKey);
+        Assert.IsTrue(receiver.Completed);
+        Assert.IsFalse(receiver.DeadLettered);
+    }
+
+    [TestMethod]
+    public async Task InvalidDrugIngestedEventIsDeadLetteredWithoutIndexing()
+    {
+        var builder = new FakeBuilder();
+        using var services = Services(builder);
+        var receiver = new FakeReceiver();
+        var worker = NewDrugIngestedWorker(services);
+        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString("{"), messageId: "invalid");
+
+        await worker.ProcessMessageAsync(new ProcessMessageEventArgs(message, receiver, CancellationToken.None));
+
+        Assert.IsTrue(receiver.DeadLettered);
+        Assert.IsFalse(builder.DrugCalled);
+    }
+
+    [TestMethod]
+    public async Task DrugIngestedEventWithoutCatalogRecordIsDeadLettered()
+    {
+        var builder = new FakeBuilder { Fail = false, DrugsScannedResult = 0 };
+        using var services = Services(builder);
+        var receiver = new FakeReceiver();
+        var worker = NewDrugIngestedWorker(services);
+
+        await worker.ProcessMessageAsync(DrugIngestedArgs(receiver));
+
+        Assert.IsTrue(receiver.DeadLettered);
+        Assert.IsFalse(receiver.Completed);
+    }
+
     private static IndexingWorker NewWorker(FakeStore store, ServiceProvider services) =>
         new(new FakeProcessor(), store, services.GetRequiredService<IServiceScopeFactory>(),
             new FakeLock(), NullLogger<IndexingWorker>.Instance);
+
+    private static DrugIngestedWorker NewDrugIngestedWorker(ServiceProvider services) =>
+        new(new FakeProcessor(), services.GetRequiredService<IServiceScopeFactory>(),
+            new FakeLock(), NullLogger<DrugIngestedWorker>.Instance);
 
     private static ServiceProvider Services(FakeBuilder builder) =>
         new ServiceCollection().AddSingleton<IIndexBuilder>(builder).BuildServiceProvider();
@@ -126,6 +176,23 @@ public sealed class IndexingWorkerTests
         var body = JsonSerializer.Serialize(request, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: BinaryData.FromString(body), messageId: job.MessageId.ToString(), deliveryCount: deliveryCount);
+        return new ProcessMessageEventArgs(message, receiver, CancellationToken.None);
+    }
+
+    private static ProcessMessageEventArgs DrugIngestedArgs(FakeReceiver receiver)
+    {
+        var request = new DrugIngested
+        {
+            MessageId = Guid.NewGuid(),
+            CorrelationId = Guid.NewGuid(),
+            OccurredAtUtc = DateTimeOffset.UtcNow,
+            DrugKey = "aspirin|example"
+        };
+        var body = JsonSerializer.Serialize(request, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString(body),
+            messageId: request.MessageId.ToString(),
+            correlationId: request.CorrelationId.ToString());
         return new ProcessMessageEventArgs(message, receiver, CancellationToken.None);
     }
 
@@ -155,12 +222,23 @@ public sealed class IndexingWorkerTests
     private sealed class FakeBuilder : IIndexBuilder
     {
         public bool Called { get; private set; }
+        public bool DrugCalled { get; private set; }
+        public string? DrugKey { get; private set; }
+        public int DrugsScannedResult { get; set; } = 1;
         public bool Fail { get; set; } = true;
         public Task<IndexBuildResult> BuildAsync(CancellationToken cancellationToken = default)
         {
             Called = true;
             if (Fail) throw new InvalidOperationException("Simulated indexing failure");
             return Task.FromResult(new IndexBuildResult(2, 1, 1, 0));
+        }
+
+        public Task<IndexBuildResult> BuildDrugAsync(string drugKey, CancellationToken cancellationToken = default)
+        {
+            DrugCalled = true;
+            DrugKey = drugKey;
+            if (Fail) throw new InvalidOperationException("Simulated drug indexing failure");
+            return Task.FromResult(new IndexBuildResult(DrugsScannedResult, DrugsScannedResult == 0 ? 0 : 1, 0, 0));
         }
     }
 

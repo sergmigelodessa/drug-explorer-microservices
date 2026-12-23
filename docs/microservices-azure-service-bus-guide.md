@@ -50,7 +50,7 @@ public sealed record DrugIngested
 }
 ```
 
-> `DrugIngested` is produced by `DrugExplorer.DrugCatalog.Service` through its SQL outbox and is covered by contract serialization tests (`tests/DrugExplorer.Contracts.Tests`). It has no consumer yet. Configure a dedicated queue for it; do not send it to the `index-builds` queue, whose worker expects `BuildIndexRequested`.
+> `DrugIngested` is produced by `DrugExplorer.DrugCatalog.Service` through its SQL outbox and consumed by `DrugExplorer.Indexing.Worker` from a dedicated queue. The worker fetches matching records through the protected Catalog API and refreshes their deterministic Qdrant points. Do not send it to the `index-builds` queue, whose consumer expects `BuildIndexRequested`. Legacy monolith events are dead-lettered if the matching record is not in Catalog.
 
 ### 1.3 Publishing: SQL outbox, not a generic event publisher
 

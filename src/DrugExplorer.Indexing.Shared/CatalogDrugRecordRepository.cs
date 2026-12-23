@@ -18,19 +18,34 @@ public sealed class CatalogDrugRecordRepository(HttpClient httpClient) : IDrugRe
             cancellationToken)
             ?? throw new InvalidOperationException("The Drug Catalog returned an empty page response.");
 
-        return page.Items.Select(item => new DrugRecord(
-            item.Id,
-            item.GenericName,
-            item.BrandName,
-            item.Purpose,
-            item.Warnings,
-            item.DoNotUse,
-            item.AskDoctor,
-            item.AskDoctorOrPharmacist,
-            item.PregnancyOrBreastFeeding,
-            item.DosageAndAdministration,
-            item.ActiveIngredient)).ToList();
+        return page.Items.Select(ToDrugRecord).ToList();
     }
+
+    public async Task<IReadOnlyList<DrugRecord>> GetByDrugKeyAsync(
+        string drugKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(drugKey);
+        var page = await httpClient.GetFromJsonAsync<DrugCatalogPage>(
+            $"internal/drugs/by-key?drugKey={Uri.EscapeDataString(drugKey)}",
+            cancellationToken)
+            ?? throw new InvalidOperationException("The Drug Catalog returned an empty drug-key response.");
+
+        return page.Items.Select(ToDrugRecord).ToList();
+    }
+
+    private static DrugRecord ToDrugRecord(DrugCatalogRecord item) => new(
+        item.Id,
+        item.GenericName,
+        item.BrandName,
+        item.Purpose,
+        item.Warnings,
+        item.DoNotUse,
+        item.AskDoctor,
+        item.AskDoctorOrPharmacist,
+        item.PregnancyOrBreastFeeding,
+        item.DosageAndAdministration,
+        item.ActiveIngredient);
 }
 
 public static class DrugCatalogClientRegistration

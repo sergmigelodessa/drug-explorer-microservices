@@ -7,4 +7,6 @@ public interface IDrugRecordRepository
 {
     // Stable Id-ordered paging for full-table scans.
     Task<IReadOnlyList<DrugRecord>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<DrugRecord>> GetByDrugKeyAsync(string drugKey, CancellationToken cancellationToken = default);
 }

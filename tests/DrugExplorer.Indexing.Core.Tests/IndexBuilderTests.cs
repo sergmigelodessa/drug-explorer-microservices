@@ -29,6 +29,24 @@ public sealed class IndexBuilderTests
     }
 
     [TestMethod]
+    public async Task BuildDrugRefreshesExistingPointForTheRequestedDrugKey()
+    {
+        var drug = NewDrug(genericName: "Aspirin", brandName: "Example", purpose: "updated purpose");
+        var pointId = DrugChunks.BuildPointId("aspirin|example", DrugChunkType.Purpose);
+        var writer = new FakeWriter { Existing = [pointId] };
+        var builder = CreateBuilder([drug], writer, new FakeEmbeddings());
+
+        var result = await builder.BuildDrugAsync("aspirin|example");
+
+        Assert.AreEqual(1, result.DrugsScanned);
+        Assert.AreEqual(1, result.ChunksEmbedded);
+        Assert.AreEqual(0, result.ChunksSkippedExisting);
+        Assert.HasCount(1, writer.Documents);
+        Assert.AreEqual(pointId, writer.Documents[0].Id);
+        Assert.AreEqual("updated purpose", writer.Documents[0].ChunkText);
+    }
+
+    [TestMethod]
     public async Task ChunkFailureFailsTheWholeBuildAfterOtherChunksAreProcessed()
     {
         var drugs = new[] { NewDrug(genericName: "A", purpose: "bad", warnings: "good") };
@@ -64,6 +82,13 @@ public sealed class IndexBuilderTests
     {
         public Task<IReadOnlyList<DrugRecord>> GetPageAsync(int skip, int take, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DrugRecord>>(drugs.Skip(skip).Take(take).ToList());
+
+        public Task<IReadOnlyList<DrugRecord>> GetByDrugKeyAsync(
+            string drugKey,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DrugRecord>>(drugs
+                .Where(drug => DrugChunks.BuildDrugKey(drug.GenericName, drug.BrandName) == drugKey)
+                .ToList());
     }
 
     private sealed class FakeEmbeddings : IEmbeddingService

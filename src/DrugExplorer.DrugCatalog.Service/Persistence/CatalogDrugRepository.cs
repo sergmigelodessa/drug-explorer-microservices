@@ -121,6 +121,31 @@ public sealed class CatalogDrugRepository(DrugCatalogDbContext context) :
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<DrugCatalogRecord>> GetCatalogDrugsByDrugKeyAsync(
+        string drugKey,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(drugKey);
+        return await context.Drugs.AsNoTracking()
+            .Where(drug =>
+                ((drug.GenericName ?? string.Empty).Trim().ToLower() + "|" +
+                 (drug.BrandName ?? string.Empty).Trim().ToLower()) == drugKey)
+            .OrderBy(drug => drug.Id)
+            .Select(drug => new DrugCatalogRecord(
+                drug.Id,
+                drug.GenericName,
+                drug.BrandName,
+                drug.Purpose,
+                drug.Warnings,
+                drug.DoNotUse,
+                drug.AskDoctor,
+                drug.AskDoctorOrPharmacist,
+                drug.PregnancyOrBreastFeeding,
+                drug.DosageAndAdministration,
+                drug.ActiveIngredient))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<DrugIngestedOutboxItem>> GetUnpublishedAsync(
         int batchSize,
         CancellationToken cancellationToken = default)

@@ -43,7 +43,11 @@ processing with an increasing delay. On the fifth delivery, it marks the job
 the DLQ immediately. A partial chunk-generation failure is not considered a
 success. The message is acknowledged only after the result has been saved to SQL.
 
-This is **at-least-once**, not exactly-once delivery. For example, if the SQL
+This is **at-least-once**, not exactly-once delivery. Duplicate `DrugIngested`
+events re-fetch the current Catalog record and upsert the same deterministic
+Qdrant point IDs. The event consumer dead-letters after five deliveries; use a
+full indexing job to reconcile missed new-drug points while manual
+`DrugIngested` DLQ replay is not available. For example, if the SQL
 connection is lost or the worker is offline for a long time, the broker may move
 the message to the DLQ before the status is updated; the job may then remain
 `Running` or `RetryPending`. Check the DLQ and logs. The message lock is
@@ -66,34 +70,34 @@ the CLI described below; automatic replay and a retry endpoint are not implement
   (the `drug_chunks` collection, cosine distance, vector size 768). To run Qdrant
   and Ollama, use the shared instructions in the workspace root's
   `how_to_launch.md`.
-- An Azure Service Bus namespace and a **regular queue without sessions**. Create
-  or select them in the Azure portal after confirming the subscription, region,
-  tier, and costs. The recommended queue name is `index-builds`. Set `Max delivery
-  count` to at least 5; the TTL should cover the expected downtime. For local
-  testing, grant separate Send and Listen permissions; do not use a key with
-  Manage permissions. The applications currently accept a Service Bus connection
-  string, not an Azure identity. Do not put it in the repository or send it in
-  chat.
+- An Azure Service Bus namespace with two **regular queues without sessions**:
+  `index-builds` for full indexing jobs and `drug-ingested` for Catalog events.
+  Create or select them after confirming the subscription, region, tier, and
+  costs. Set `Max delivery count` to at least 5; the TTL should cover the
+  expected downtime. Grant Send to the Indexing API on `index-builds`, Send to
+  the Catalog on `drug-ingested`, and Listen to the worker on both queues. Do
+  not use a key with Manage permissions. The applications currently accept a
+  Service Bus connection string, not an Azure identity. Do not put it in the
+  repository or send it in chat.
 
 ### Create the queue manually in the Azure portal
 
 When ready to connect Azure, first select a subscription, resource group, region,
 and Service Bus tier in the portal, after checking the cost. Create a namespace or
 open an existing one, then wait for deployment to complete. In the namespace,
-open **Queues** → **+ Queue** and create `index-builds`: leave sessions disabled,
-set the maximum delivery count to at least 5, and choose a TTL that accounts for
-the acceptable downtime. This slice needs one queue; there is no need to create
-additional queues in advance.
+open **Queues** → **+ Queue** and create `index-builds` and `drug-ingested`:
+leave sessions disabled, set the maximum delivery count to at least 5, and
+choose a TTL that accounts for the acceptable downtime. The worker listens to
+both queues; the Catalog only publishes to `drug-ingested`.
 
-For local runs, prepare separate SAS policies with minimum permissions: Send for
-the indexing API and Listen for the worker. If publishing `DrugIngested` from the
-Catalog service, configure a separate queue and a separate Send-only policy; do
-not use `index-builds`, which expects `BuildIndexRequested`. Treat connection
-strings as secrets and provide them only through the relevant process
-environment. The value of `ServiceBus__ConnectionString` may differ between the
-indexing API and worker because their permissions differ; the queue name and
-indexing job database must match. Azure resources may incur charges; this
-repository does not deploy them.
+For local runs, prepare SAS policies with minimum permissions for each process:
+Send for the Indexing API on `index-builds`, Send for the Catalog on
+`drug-ingested`, and Listen for the worker on both queues. Do not send
+`DrugIngested` to `index-builds`, which expects `BuildIndexRequested`. Treat
+connection strings as secrets and provide them only through the relevant process
+environment. `ServiceBus__ConnectionString` may differ between the Indexing API,
+Catalog, and worker because their permissions differ. Azure resources may incur
+charges; this repository does not deploy them.
 
 ## Setup
 
@@ -129,6 +133,8 @@ Before starting, set the following variables in the Catalog service window:
 ```powershell
 $env:ConnectionStrings__DrugCatalog = '<local SQL connection string>'
 $env:DrugCatalog__InternalApiKey = '<local shared API key>'
+$env:ServiceBus__ConnectionString = '<Catalog Send-only connection string>'
+$env:ServiceBus__DrugIngestedQueueName = 'drug-ingested'
 dotnet run --project .\src\DrugExplorer.DrugCatalog.Service --urls http://localhost:5050
 ```
 
@@ -138,7 +144,13 @@ Set the indexing variables in the Indexing API and worker windows:
 $env:ConnectionStrings__Indexing = '<local SQL connection string>'
 $env:ServiceBus__ConnectionString = '<Service Bus connection string>'
 $env:ServiceBus__QueueName = 'index-builds'
+$env:ServiceBus__DrugIngestedQueueName = 'drug-ingested'
 ```
+
+The Indexing API needs Send permission on `index-builds`. The worker needs
+Listen permission on both queues; use the corresponding connection string when
+starting each process. The Catalog publisher stays disabled if its Service Bus
+connection string and `DrugIngestedQueueName` are both unset.
 
 Set `DrugCatalog__InternalApiKey` to the same local key in the **worker**
 environment; the Indexing API does not call the Catalog API. The worker's
