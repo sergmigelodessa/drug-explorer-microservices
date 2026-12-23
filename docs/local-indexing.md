@@ -49,9 +49,8 @@ the message to the DLQ before the status is updated; the job may then remain
 `Running` or `RetryPending`. Check the DLQ and logs. The message lock is
 automatically renewed for up to 24 hours; longer builds require a separate
 strategy. Counters reflect the latest attempt: chunks written by an earlier
-attempt are counted as already existing. Automatic DLQ replay and a dedicated
-retry endpoint have not been implemented yet; after resolving the cause, create
-a new job.
+attempt are counted as already existing. Manual DLQ replay is available through
+the CLI described below; automatic replay and a retry endpoint are not implemented.
 
 ## Prerequisites
 
@@ -225,6 +224,62 @@ invalid embeddings, or an incorrect vector dimension. Provider configuration
 (`Qdrant`, `Ollama`) is read from
 `src/DrugExplorer.Indexing.VerificationReport/appsettings.json` and must match
 the worker's configuration, or the comparison will be invalid.
+
+## Manual dead-letter replay
+
+After investigating and fixing the cause, an operator can inspect up to the
+first 100 available dead-letter messages and replay a selected indexing request.
+The CLI is a local administrative tool, not an HTTP endpoint. It requires Listen
+permission on the queue, plus read/write access to the indexing jobs and replay
+ledger tables. Use an appropriately restricted operator credential; do not put
+connection strings in source control or share them in chat.
+
+First, apply the replay ledger script **once**, after `indexing-jobs.sql`, to the
+same database used by `Indexing.Service` and the worker:
+
+```powershell
+sqlcmd -S localhost -d <database-name> -E -C -b -i .\scripts\indexing-dead-letter-replays.sql
+```
+
+In the operator's PowerShell window configure `ConnectionStrings__Indexing`,
+`ServiceBus__ConnectionString`, and `ServiceBus__QueueName` as described above.
+List messages without removing them:
+
+```powershell
+dotnet run --project .\src\DrugExplorer.Indexing.DeadLetterReplay -- list
+```
+
+After checking the sequence number, dead-letter reason and original job, replay
+exactly that message:
+
+```powershell
+dotnet run --project .\src\DrugExplorer.Indexing.DeadLetterReplay -- replay <sequence-number>
+```
+
+Only a valid `BuildIndexRequested` matching an existing **Failed** job can be
+scheduled. Invalid or unknown messages and jobs in other states are not removed.
+In particular, a broker-dead-lettered job may still be `Running` or
+`RetryPending` after an outage; investigate and reconcile it separately rather
+than blindly replaying it. The CLI scans at most 100 available messages for up
+to 15 seconds, temporarily locking and then releasing nonselected messages.
+Other receivers can affect which messages are available; retry if necessary.
+Messages beyond the first 100 must be handled in earlier batches. Malformed
+messages require separate operator investigation.
+
+The CLI creates a **new** job and message ID, retains the correlation ID, and
+leaves the failed job unchanged. In one SQL transaction it saves the new
+`Pending` job and a replay record, then completes the original DLQ message.
+The replay ledger prevents duplicate new jobs for the same original job,
+including if the process fails after the SQL commit but before DLQ completion.
+If that happens, run replay again with the same sequence number; the existing
+job is reused. Keep both the ledger and job rows for this guarantee. A
+subsequent failure of the *new* job can itself be replayed as a new operation.
+
+The CLI prints the new job ID. Leave `Indexing.Service` running to publish the
+outbox and the worker running to process it, then check the new job through
+`GET /indexing/jobs/{jobId}`. Scheduling does not mean indexing has completed.
+The SQL transaction has an opt-in integration test; live Service Bus failure
+and concurrency behavior still needs integration testing.
 
 ## Tests
 

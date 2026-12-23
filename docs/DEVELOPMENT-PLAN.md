@@ -136,9 +136,10 @@ the migration plan (section 6, Phase 1) and the implementation described in
      queries. `DrugExplorer.Indexing.VerificationReport` is a CLI that prints a
      report (text or `--json`) and returns a non-zero exit code if there is a
      discrepancy.
-4. **No automated DLQ replay** — after resolving the cause of a failure, a new
-   job must currently be created manually; at least one endpoint or script for
-   retrying is needed.
+4. **Manual DLQ replay implemented** — a CLI schedules a new indexing job via the
+   SQL outbox after validating the selected message and original failed job.
+   The original remains in history. SQL behavior has an opt-in integration test;
+   live Service Bus testing remains outstanding. Automatic replay is not implemented.
 5. **No authentication** on `Indexing.Service` — it is designed for "localhost only",
    but authentication must be added before any network access, even within a VPN.
 6. **Service Bus connection string instead of managed identity** —
@@ -170,7 +171,9 @@ the migration plan (section 6, Phase 1) and the implementation described in
    unprotected HTTP endpoint to `Indexing.Service` (see item 5 above regarding the
    lack of authentication) and avoids adding a transitional monolith dependency
    solely for diagnostics.
-4. Add DLQ replay (manually triggered; automation is not required).
+4. ✅ Add DLQ replay (manually triggered; automation is not required). The
+   `DrugExplorer.Indexing.DeadLetterReplay` CLI uses a SQL replay ledger and the
+   existing outbox. Live Service Bus integration testing remains outstanding.
 5. Add health checks and structured logging with correlation IDs.
 6. Write integration tests: duplicate messages, SQL/Service Bus unavailable
    during processing, malformed message → DLQ, cancellation of a long-running
