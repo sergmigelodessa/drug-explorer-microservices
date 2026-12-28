@@ -36,7 +36,7 @@ Service Bus delivery, data reconciliation, or public API compatibility.
 | Indexing API and worker | 🟡 | SQL-backed jobs/outbox, full-build and `DrugIngested` consumers, retry/DLQ handling, a report, and manual full-build DLQ replay exist. End-to-end broker behavior and migration compatibility remain to be verified. |
 | Drug Catalog | 🟡 | Search/seeding endpoints, the `DrugCatalog` schema, outbox, protected worker API, and backfill script exist. Search side effects and cutover are not yet verified against the monolith. |
 | Semantic search and RAG | 🟡 | A separate host reuses monolith logic through local provider adapters; HTTP and provider-stub tests exist. Live provider and public routing verification remain. |
-| Gateway and traffic cutover | ❌ | The old public routes still run in the monolith; routing and rollback have not been implemented. |
+| Gateway and traffic cutover | 🟡 | A local gateway routes Catalog and semantic requests to their services and remaining drug routes to the monolith; stub-based routing tests exist. Live compatibility, data reconciliation and cutover/rollback remain unverified. |
 | Analytics | ❓ | The older plans mention `/analytics`, but the current monolith controller has no such endpoint and the `RemoveSearchHistory` migration removes its table. Confirm actual requirements before planning any analytics service. |
 | Azure deployment | ❌ | Azure AI adapters, production identity, deployment infrastructure, and operational setup remain future work. |
 
@@ -109,6 +109,9 @@ explicitly agreed.
 - The monolith still serves its own routes and writes `dbo.Drugs`. The
   idempotent backfill script copies missing records to the Catalog; it is not
   an ongoing synchronization mechanism.
+- A local YARP gateway routes the migrated public endpoints to Catalog and
+  semantic services, with other `/api/drugs` routes forwarded to the monolith.
+  Routing tests use stub downstreams; this is not a verified cutover.
 
 ### Remaining
 
@@ -121,10 +124,9 @@ explicitly agreed.
 2. Reconcile Catalog and monolith data and implement the agreed safe cutover
    procedure from Phase 1. Do not assume rerunning the insert-only backfill
    captures changes to already-copied records.
-3. Introduce the simplest Gateway or routing mechanism needed to preserve the
-   public API. Compare representative responses before routing clients; keep
-   a clear rollback path. Stop legacy writes only after the data and new path
-   are reconciled.
+3. Compare representative responses through the Gateway against the monolith
+   before routing clients; verify timeouts and a clear rollback path. Stop
+   legacy writes only after the data and new path are reconciled.
 4. Maintain the repository-owned copies of the existing tested logic without
    rewriting business behavior.
 
@@ -202,8 +204,8 @@ functional migration on a full production platform:
 
 ## Next step
 
-Continue replacing the remaining monolith functionality and dependencies,
-including public routing and indexing-contract compatibility. Live
+Compare Gateway responses and side effects with the monolith, and resolve
+indexing-contract compatibility and data reconciliation before cutover. Live
 Catalog → `DrugIngested` → worker → Qdrant verification and recovery checks,
 Azure Service Bus creation, and Azure deployment are deferred to the final
 stage; they remain required before cutover. Resolve data and rollback risks

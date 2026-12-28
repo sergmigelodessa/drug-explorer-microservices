@@ -35,7 +35,11 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 - Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker now reads drug pages from the Catalog service rather than the monolith's database.
 - Implemented: a read-only verification report (`DrugExplorer.Indexing.VerificationReport` CLI, backed by `VerificationReportBuilder`) comparing Catalog-derived chunk counts to Qdrant, sampling vectors for malformed/mis-dimensioned embeddings, and running sample similarity queries.
 - Transitional: Catalog and indexing services reuse tested search, seeding, OpenFDA, and domain code from the existing backend. Existing monolith routes/data remain available until traffic cutover; run `scripts/migrate-drugs-to-catalog.sql` to backfill the Catalog schema.
-- Not implemented yet: Azure AI Search/Azure OpenAI adapters, API Gateway/Semantic Search/RAG/Analytics hosts, and automated Azure provisioning.
+- Implemented locally: a YARP gateway routes Catalog and semantic endpoints to
+  their services and other drug routes to the monolith. Cutover and rollback
+  have not been verified.
+- Not implemented yet: Azure AI Search/Azure OpenAI adapters, an Analytics host,
+  and automated Azure provisioning.
 - The full solution can be tested locally with `dotnet test .\DrugExplorer.Microservices.sln --no-restore`.
 
 ## Azure Service Bus

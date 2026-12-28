@@ -34,6 +34,7 @@ Keep the services in this repository initially, with independent CI/CD workflows
 - `src/DrugExplorer.Shared` owns the application logic and domain types copied from the existing backend for Catalog and semantic search; it does not depend on the monolith projects.
 - `src/DrugExplorer.DrugCatalog.Service` exposes the monolith-compatible drug search and seeding endpoints, owns the `DrugCatalog` SQL schema, and publishes `DrugIngested` through its transactional outbox.
 - `src/DrugExplorer.Semantic.Service` exposes `/api/drugs/semantic-search` and `/api/drugs/custom-question`, using the copied search and RAG logic through the local provider adapters.
+- `src/DrugExplorer.Gateway.Service` is a local YARP gateway for Catalog and semantic endpoints; other `/api/drugs` requests go to the monolith.
 - `src/DrugExplorer.Indexing.Service` accepts indexing jobs and publishes them via a SQL-backed outbox.
 - `src/DrugExplorer.Indexing.Worker` consumes full-build requests and `DrugIngested` events from separate Azure Service Bus queues. It reads drug pages or targeted drug records from the Catalog API and indexes them with Ollama and Qdrant.
 - `src/DrugExplorer.Indexing.Shared` stores job state and messaging infrastructure; `scripts/indexing-jobs.sql` creates its local SQL table.
@@ -53,6 +54,7 @@ Keep the services in this repository initially, with independent CI/CD workflows
 - `tests/DrugExplorer.Indexing.Worker.Tests` verifies message handling with local test doubles.
 - `tests/DrugExplorer.Indexing.Core.Tests` verifies indexing, deduplication, failure handling, and the verification report's Catalog/Qdrant comparison.
 - `tests/DrugExplorer.Semantic.Service.Tests` verifies the HTTP contracts, semantic grouping, RAG behavior, and provider integration using local HTTP stubs.
+- `tests/DrugExplorer.Gateway.Service.Tests` verifies gateway routing and local CORS behavior using stub downstream services.
 - `scripts/migrate-drugs-to-catalog.sql` idempotently copies existing `dbo.Drugs` rows into the new schema; run it after the Catalog service has initialized the schema and before cutover.
 
 ## Local provider configuration
@@ -92,8 +94,26 @@ To start the semantic service locally with Qdrant and Ollama configured:
 dotnet run --project .\src\DrugExplorer.Semantic.Service --urls http://localhost:5060
 ```
 
-Its endpoints are exposed on port 5060 until public routing is added. They have
-not yet been verified against live providers or routed through a gateway.
+For local gateway testing, start Catalog on port 5050, the semantic service on
+5060, and the monolith on 5034, then run:
+
+```powershell
+dotnet run --no-restore --project .\src\DrugExplorer.Gateway.Service --urls http://localhost:5070
+```
+
+The gateway sends search and seed requests to Catalog and semantic-search and
+custom-question requests to the semantic service. Other `/api/drugs` requests,
+including the synchronous build-vector-index endpoint, go to the monolith; the
+asynchronous indexing jobs API is not exposed by the gateway. Destination URLs
+are configured in the gateway's `ReverseProxy:Clusters` settings. `/health`
+checks only the gateway process, not its downstreams.
+
+This is for local testing, not cutover: responses and side effects have not been
+verified against the monolith, Catalog and legacy data can diverge, and rollback
+requires reconciliation. YARP's default 100-second activity timeout can interrupt
+long-running synchronous requests, including index builds. Do not expose the
+gateway to the network without appropriate security and operational controls.
+The semantic endpoints have not yet been verified against live providers.
 
 For the API/worker setup, Azure queue prerequisites, state handling and limitations,
 see [local indexing](docs/local-indexing.md). Azure AI adapters remain future work.
