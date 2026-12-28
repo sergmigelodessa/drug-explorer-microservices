@@ -44,17 +44,22 @@ the DLQ immediately. A partial chunk-generation failure is not considered a
 success. The message is acknowledged only after the result has been saved to SQL.
 
 This is **at-least-once**, not exactly-once delivery. Duplicate `DrugIngested`
-events re-fetch the current Catalog record and upsert the same deterministic
-Qdrant point IDs. The event consumer dead-letters after five deliveries; use a
-full indexing job to reconcile missed new-drug points while manual
-`DrugIngested` DLQ replay is not available. For example, if the SQL
-connection is lost or the worker is offline for a long time, the broker may move
-the message to the DLQ before the status is updated; the job may then remain
-`Running` or `RetryPending`. Check the DLQ and logs. The message lock is
-automatically renewed for up to 24 hours; longer builds require a separate
-strategy. Counters reflect the latest attempt: chunks written by an earlier
-attempt are counted as already existing. Manual DLQ replay is available through
-the CLI described below; automatic replay and a retry endpoint are not implemented.
+events re-fetch the current Catalog records and upsert the same deterministic
+Qdrant point IDs. After all current chunks index successfully, the event path
+deletes point IDs for sections that are empty across those records; if indexing
+fails, stale points are left intact for the retry. An event with no matching
+Catalog records does not delete points and is dead-lettered. The full-build path
+still skips existing points and does not remove stale sections. The event
+consumer dead-letters after five deliveries; use a full indexing job to
+reconcile missed new-drug points while manual `DrugIngested` DLQ replay is not
+available. For example, if the SQL connection is lost or the worker is offline
+for a long time, the broker may move the message to the DLQ before the status is
+updated; the job may then remain `Running` or `RetryPending`. Check the DLQ and
+logs. The message lock is automatically renewed for up to 24 hours; longer
+builds require a separate strategy. Counters reflect the latest attempt: chunks
+written by an earlier attempt are counted as already existing. Manual DLQ replay
+is available through the CLI described below; automatic replay and a retry
+endpoint are not implemented.
 
 ## Prerequisites
 

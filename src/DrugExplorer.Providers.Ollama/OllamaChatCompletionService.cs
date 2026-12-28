@@ -33,14 +33,12 @@ public sealed class OllamaChatCompletionService : IChatCompletionService
 
         var result = await response.Content.ReadFromJsonAsync<OllamaGenerateResponse>(
             cancellationToken: cancellationToken);
-        var completion = result?.Response?.Trim();
-
-        if (string.IsNullOrWhiteSpace(completion))
+        if (result?.Response is null)
         {
-            throw new InvalidDataException("Ollama returned an empty completion.");
+            throw new InvalidDataException("Ollama returned no completion.");
         }
 
-        return completion;
+        return result.Response.Trim();
     }
 
     private sealed record OllamaGenerateRequest(

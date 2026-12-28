@@ -47,6 +47,65 @@ public sealed class IndexBuilderTests
     }
 
     [TestMethod]
+    public async Task BuildDrugDeletesPointsForSectionsMissingFromCatalogRecord()
+    {
+        var drug = NewDrug(genericName: "Aspirin", brandName: "Example", purpose: "current purpose");
+        var writer = new FakeWriter();
+        var result = await CreateBuilder([drug], writer, new FakeEmbeddings())
+            .BuildDrugAsync("aspirin|example");
+        var expectedStaleIds = Enum.GetValues<DrugChunkType>()
+            .Where(chunkType => chunkType != DrugChunkType.Purpose)
+            .Select(chunkType => DrugChunks.BuildPointId("aspirin|example", chunkType))
+            .ToHashSet();
+
+        Assert.AreEqual(1, result.ChunksEmbedded);
+        CollectionAssert.AreEquivalent(expectedStaleIds.ToArray(), writer.DeletedIds.ToArray());
+    }
+
+    [TestMethod]
+    public async Task BuildDrugKeepsSectionsPresentAcrossMultipleCatalogRecords()
+    {
+        var drugs = new[]
+        {
+            NewDrug(genericName: "Aspirin", brandName: "Example", purpose: "purpose"),
+            NewDrug(genericName: "Aspirin", brandName: "Example", warnings: "warning")
+        };
+        var writer = new FakeWriter();
+
+        await CreateBuilder(drugs, writer, new FakeEmbeddings()).BuildDrugAsync("aspirin|example");
+
+        var expectedStaleIds = Enum.GetValues<DrugChunkType>()
+            .Where(chunkType => chunkType is not DrugChunkType.Purpose and not DrugChunkType.Warnings)
+            .Select(chunkType => DrugChunks.BuildPointId("aspirin|example", chunkType))
+            .ToHashSet();
+        Assert.HasCount(2, writer.Documents);
+        CollectionAssert.AreEquivalent(expectedStaleIds.ToArray(), writer.DeletedIds.ToArray());
+    }
+
+    [TestMethod]
+    public async Task BuildDrugDoesNotDeletePointsWhenCatalogRecordIsMissing()
+    {
+        var writer = new FakeWriter();
+
+        await CreateBuilder([], writer, new FakeEmbeddings()).BuildDrugAsync("aspirin|example");
+
+        Assert.IsEmpty(writer.DeletedIds);
+    }
+
+    [TestMethod]
+    public async Task BuildDrugDoesNotDeleteStalePointsWhenEmbeddingFails()
+    {
+        var drug = NewDrug(genericName: "Aspirin", brandName: "Example", purpose: "bad");
+        var writer = new FakeWriter();
+        var builder = CreateBuilder([drug], writer, new FakeEmbeddings { FailText = "bad" });
+
+        await Assert.ThrowsExactlyAsync<IndexBuildException>(
+            () => builder.BuildDrugAsync("aspirin|example"));
+
+        Assert.IsEmpty(writer.DeletedIds);
+    }
+
+    [TestMethod]
     public async Task ChunkFailureFailsTheWholeBuildAfterOtherChunksAreProcessed()
     {
         var drugs = new[] { NewDrug(genericName: "A", purpose: "bad", warnings: "good") };
@@ -107,12 +166,18 @@ public sealed class IndexBuilderTests
     {
         public HashSet<Guid> Existing { get; set; } = [];
         public List<VectorDocument> Documents { get; } = [];
+        public List<Guid> DeletedIds { get; } = [];
         public Task EnsureIndexAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<HashSet<Guid>> GetExistingIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
             Task.FromResult(Existing.Intersect(ids).ToHashSet());
         public Task UpsertAsync(IReadOnlyCollection<VectorDocument> documents, CancellationToken cancellationToken = default)
         {
             Documents.AddRange(documents);
+            return Task.CompletedTask;
+        }
+        public Task DeleteAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default)
+        {
+            DeletedIds.AddRange(ids);
             return Task.CompletedTask;
         }
     }

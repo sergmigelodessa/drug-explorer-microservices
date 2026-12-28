@@ -65,6 +65,12 @@ public static class ProviderServiceCollectionExtensions
             var options = serviceProvider.GetRequiredService<IOptions<OllamaOptions>>().Value;
             client.BaseAddress = new Uri(options.BaseUrl, UriKind.Absolute);
         });
+        services.AddHttpClient("DrugExplorer.Ollama.Chat", (serviceProvider, client) =>
+        {
+            var options = serviceProvider.GetRequiredService<IOptions<OllamaOptions>>().Value;
+            client.BaseAddress = new Uri(options.BaseUrl, UriKind.Absolute);
+            client.Timeout = TimeSpan.FromSeconds(180);
+        });
 
         services.AddTransient<IVectorStore>(serviceProvider =>
         {
@@ -97,7 +103,7 @@ public static class ProviderServiceCollectionExtensions
         services.AddTransient<IChatCompletionService>(serviceProvider =>
         {
             var httpClient = serviceProvider.GetRequiredService<IHttpClientFactory>()
-                .CreateClient("DrugExplorer.Ollama");
+                .CreateClient("DrugExplorer.Ollama.Chat");
             var options = serviceProvider.GetRequiredService<IOptions<OllamaOptions>>().Value;
             return new OllamaChatCompletionService(httpClient, options.ChatModel);
         });

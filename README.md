@@ -32,6 +32,7 @@ Keep the services in this repository initially, with independent CI/CD workflows
 - `src/DrugExplorer.Providers.Qdrant` contains local Qdrant indexing and search adapters.
 - `src/DrugExplorer.Providers.DependencyInjection` selects and registers the configured local providers.
 - `src/DrugExplorer.DrugCatalog.Service` exposes the monolith-compatible drug search and seeding endpoints, owns the `DrugCatalog` SQL schema, and publishes `DrugIngested` through its transactional outbox.
+- `src/DrugExplorer.Semantic.Service` exposes `/api/drugs/semantic-search` and `/api/drugs/custom-question`, reusing the existing search and RAG logic through the local provider adapters. Its current build references the monolith's Application and Domain projects; extracting that code is still needed before the monolith source can be removed.
 - `src/DrugExplorer.Indexing.Service` accepts indexing jobs and publishes them via a SQL-backed outbox.
 - `src/DrugExplorer.Indexing.Worker` consumes full-build requests and `DrugIngested` events from separate Azure Service Bus queues. It reads drug pages or targeted drug records from the Catalog API and indexes them with Ollama and Qdrant.
 - `src/DrugExplorer.Indexing.Shared` stores job state and messaging infrastructure; `scripts/indexing-jobs.sql` creates its local SQL table.
@@ -49,6 +50,7 @@ Keep the services in this repository initially, with independent CI/CD workflows
 - `tests/DrugExplorer.DrugCatalog.Service.Tests` verifies Catalog persistence, duplicate OpenFDA ID handling, and indexing-page reads.
 - `tests/DrugExplorer.Indexing.Worker.Tests` verifies message handling with local test doubles.
 - `tests/DrugExplorer.Indexing.Core.Tests` verifies indexing, deduplication, failure handling, and the verification report's Catalog/Qdrant comparison.
+- `tests/DrugExplorer.Semantic.Service.Tests` verifies the HTTP contracts, semantic grouping, RAG behavior, and provider integration using local HTTP stubs.
 - `scripts/migrate-drugs-to-catalog.sql` idempotently copies existing `dbo.Drugs` rows into the new schema; run it after the Catalog service has initialized the schema and before cutover.
 
 ## Local provider configuration
@@ -81,6 +83,15 @@ The worker registers the providers in its composition root:
 ```csharp
 builder.Services.AddDrugExplorerProviders(builder.Configuration);
 ```
+
+To start the semantic service locally with Qdrant and Ollama configured:
+
+```powershell
+dotnet run --project .\src\DrugExplorer.Semantic.Service --urls http://localhost:5060
+```
+
+Its endpoints are exposed on port 5060 until public routing is added. They have
+not yet been verified against live providers or routed through a gateway.
 
 For the API/worker setup, Azure queue prerequisites, state handling and limitations,
 see [local indexing](docs/local-indexing.md). Azure AI adapters remain future work.

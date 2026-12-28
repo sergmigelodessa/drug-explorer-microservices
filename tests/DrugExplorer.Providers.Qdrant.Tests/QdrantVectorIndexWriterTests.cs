@@ -148,6 +148,41 @@ public sealed class QdrantVectorIndexWriterTests
         Assert.AreEqual("Label text", payload.GetProperty("chunkText").GetString());
     }
 
+    [TestMethod]
+    public async Task DeleteAsyncSendsPointIdsAndWaitsForCompletion()
+    {
+        JsonElement requestBody = default;
+        var handler = new StubHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            requestBody = await request.Content!.ReadFromJsonAsync<JsonElement>(
+                cancellationToken: cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        using var httpClient = CreateClient(handler);
+        var writer = CreateWriter(httpClient);
+        var id = Guid.NewGuid();
+
+        await writer.DeleteAsync([id]);
+
+        Assert.AreEqual("POST", handler.RequestMethods.Single().Method);
+        Assert.AreEqual("/collections/drug_chunks/points/delete", handler.RequestMethods.Single().Path);
+        Assert.AreEqual("wait=true", handler.RequestMethods.Single().Query);
+        Assert.AreEqual(id.ToString(), requestBody.GetProperty("points")[0].GetString());
+    }
+
+    [TestMethod]
+    public async Task DeleteAsyncDoesNotSendRequestForEmptyInput()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            throw new InvalidOperationException("No request should be sent."));
+        using var httpClient = CreateClient(handler);
+        var writer = CreateWriter(httpClient);
+
+        await writer.DeleteAsync([]);
+
+        Assert.IsEmpty(handler.RequestMethods);
+    }
+
     private static HttpClient CreateClient(StubHttpMessageHandler handler) =>
         new(handler) { BaseAddress = new Uri("http://localhost:6333/") };
 

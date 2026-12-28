@@ -13,4 +13,8 @@ public interface IVectorIndexWriter
     Task UpsertAsync(
         IReadOnlyCollection<VectorDocument> documents,
         CancellationToken cancellationToken = default);
+
+    Task DeleteAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
 }

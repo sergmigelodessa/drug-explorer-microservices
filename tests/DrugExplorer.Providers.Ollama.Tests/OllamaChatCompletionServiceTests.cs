@@ -49,7 +49,7 @@ public sealed class OllamaChatCompletionServiceTests
     }
 
     [TestMethod]
-    public async Task CompleteAsyncThrowsWhenResponseIsEmpty()
+    public async Task CompleteAsyncReturnsEmptyResponseForRagFallback()
     {
         var handler = new StubHttpMessageHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -61,6 +61,20 @@ public sealed class OllamaChatCompletionServiceTests
             BaseAddress = new Uri("http://localhost:11434/")
         };
         var service = new OllamaChatCompletionService(httpClient, "qwen2.5:1.5b");
+
+        Assert.AreEqual(string.Empty, await service.CompleteAsync("Answer from the supplied context."));
+    }
+
+    [TestMethod]
+    public async Task CompleteAsyncThrowsWhenResponseIsMissing()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { model = "qwen" })
+            }));
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:11434/") };
+        var service = new OllamaChatCompletionService(httpClient, "qwen");
 
         await Assert.ThrowsExactlyAsync<InvalidDataException>(
             () => service.CompleteAsync("Answer from the supplied context."));

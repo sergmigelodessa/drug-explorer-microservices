@@ -118,6 +118,24 @@ public sealed class QdrantVectorIndexWriter : IVectorIndexWriter
         response.EnsureSuccessStatusCode();
     }
 
+    public async Task DeleteAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        using var response = await _httpClient.PostAsJsonAsync(
+            $"{_collectionPath}/points/delete?wait=true",
+            new { points = ids },
+            cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
     private sealed class RetrieveResponse
     {
         [JsonPropertyName("result")]

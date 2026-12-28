@@ -52,7 +52,24 @@ public sealed class IndexBuilder(
         await writer.EnsureIndexAsync(cancellationToken);
         var drugs = await repository.GetByDrugKeyAsync(drugKey, cancellationToken);
         await IndexPageAsync(drugs, [], counts, skipExisting: false, cancellationToken);
-        return CompleteBuild(counts);
+        var result = CompleteBuild(counts);
+
+        if (drugs.Count > 0)
+        {
+            var currentPointIds = drugs
+                .SelectMany(drug => DrugChunks.Extract(drug)
+                    .Where(chunk => !string.IsNullOrWhiteSpace(chunk.Text))
+                    .Select(chunk => DrugChunks.BuildPointId(drugKey, chunk.ChunkType)))
+                .ToHashSet();
+            var stalePointIds = Enum.GetValues<DrugChunkType>()
+                .Select(chunkType => DrugChunks.BuildPointId(drugKey, chunkType))
+                .Where(id => !currentPointIds.Contains(id))
+                .ToArray();
+
+            await writer.DeleteAsync(stalePointIds, cancellationToken);
+        }
+
+        return result;
     }
 
     private async Task IndexPageAsync(
