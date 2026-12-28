@@ -10,9 +10,7 @@
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.4.0" />
     <ProjectReference Include="..\DrugExplorer.Contracts\DrugExplorer.Contracts.csproj" />
-    <ProjectReference Include="..\..\..\DrugExplorer\src\DrugExplorer.Application\DrugExplorer.Application.csproj" />
-    <ProjectReference Include="..\..\..\DrugExplorer\src\DrugExplorer.Domain\DrugExplorer.Domain.csproj" />
-    <ProjectReference Include="..\..\..\DrugExplorer\src\DrugExplorer.Infrastructure\DrugExplorer.Infrastructure.csproj" />
+    <ProjectReference Include="..\DrugExplorer.Shared\DrugExplorer.Shared.csproj" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Database\catalog-schema.sql" />

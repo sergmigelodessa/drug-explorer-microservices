@@ -63,9 +63,8 @@ endpoint are not implemented.
 
 ## Prerequisites
 
-- .NET 10 SDK and the adjacent `DrugExplorer` directory containing the existing
-  backend source; the Catalog service reuses its tested `Application`,
-  `Domain`, and `Infrastructure` logic without referencing monolith persistence.
+- .NET 10 SDK. The required Catalog and semantic application code is owned by
+  this repository; building the services does not require the monolith source.
 - A local SQL Server database with the existing backend migrations applied.
   The Catalog service creates its own `DrugCatalog` schema on startup.
 - A local Catalog API key shared by the Catalog service, indexing worker, and
@@ -309,8 +308,3 @@ Automated tests do not require Azure Service Bus or live Azure services.
 Verification of real delivery in Azure, DLQ state, and the complete flow through
 live SQL/Ollama/Qdrant is done separately after resources are configured. Azure
 OpenAI and Azure AI Search have not yet been implemented.
-
-During builds, NuGet may warn about vulnerable transitive packages in the
-existing `DrugExplorer.Persistence` project. The new worker's dependencies
-include fixed versions of these packages, but the warning relates to building
-the old project independently and requires a separate update.

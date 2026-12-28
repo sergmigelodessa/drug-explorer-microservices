@@ -6,6 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DrugExplorer.Providers.DependencyInjection\DrugExplorer.Providers.DependencyInjection.csproj" />
-    <ProjectReference Include="..\..\..\DrugExplorer\src\DrugExplorer.Application\DrugExplorer.Application.csproj" />
+    <ProjectReference Include="..\DrugExplorer.Shared\DrugExplorer.Shared.csproj" />
   </ItemGroup>
 </Project>

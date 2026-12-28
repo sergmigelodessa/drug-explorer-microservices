@@ -1,334 +1,220 @@
 # DrugExplorer Microservices Development Plan
 
-This document expands the migration phases in
-[microservices-architecture-plan.md](microservices-architecture-plan.md) based on
-the current state of the code in `src/` and `tests/`, as well as runtime details
-from [local-indexing.md](local-indexing.md). It does not replace the migration
-plan; it breaks that plan down into tasks and readiness criteria. Update this
-document as tasks are completed and service boundaries change.
+## Purpose and scope
 
-## How to read this plan
+The existing [DrugExplorer backend](../../DrugExplorer/doc-backend.md) is the
+reference implementation: its functionality already works and is tested.
+This project migrates that functionality and adds only the service boundaries,
+communication, and infrastructure needed to run it as microservices. It is
+not a redesign of drug search, seeding, indexing, semantic search, or RAG.
 
-- Statuses: ✅ complete, 🟡 partially complete, ❌ not started.
-- Each phase includes what is already in place, what remains, specific tasks, and
-  exit criteria.
-- The target architecture (6 services) and provider profiles (Ollama/Qdrant
-  locally, Azure OpenAI/Azure AI Search in Azure) remain unchanged; see
-  [microservices-architecture-plan.md](microservices-architecture-plan.md#2-target-architecture).
+- Preserve the monolith's public behavior and reuse its tested code where
+  practical. The required application and domain code now belongs to this
+  repository so the services can build without the monolith projects.
+- Test new boundaries, adapters, data migration, and behavior changed by the
+  migration. Reuse existing business-rule tests rather than duplicating the
+  entire monolith test suite.
+- Keep the monolith available until each replacement is verified and traffic can
+  be rolled back. Do not remove working paths or data prematurely.
+- The [architecture plan](microservices-architecture-plan.md) describes the
+  proposed service boundaries and Azure target. Six separately deployed services
+  are not a goal in themselves: use an additional service, event, or framework
+  only when it has a clear ownership or operational need.
+- Local development uses Ollama/Qdrant. Azure OpenAI/Azure AI Search remain the
+  target for Azure, but their adapters and deployment work do not block verifying
+  the local migration.
 
----
+Statuses below distinguish **implemented** from **verified**. Existing unit and
+component tests are useful evidence, but do not by themselves prove live
+Service Bus delivery, data reconciliation, or public API compatibility.
 
-## Phase summary
+## Current status
 
-| Phase | Name | Status | Key outcome |
-|---|---|---|---|
-| 0 | Baseline and contracts | 🟡 Partial | Event contracts and metrics are partially in place |
-| 1 | Asynchronous indexing | 🟡 Partial | Full-build and DrugIngested consumers are implemented; operational hardening and integration tests remain |
-| 2 | Drug Catalog and Search | 🟡 Partial | Catalog API and owned SQL schema exist; legacy traffic cutover remains |
-| 3 | Semantic Search and RAG | ❌ Not started | Extract Semantic Search and RAG as separate services |
-| 4 | Analytics and retirement | ❌ Not started | Event-driven projections and retirement of old monolith paths |
-
----
-
-## Phase 0 — Baseline and contracts
-
-### What is already in place
-
-- ✅ Documentation of current backend behavior:
-  [doc-backend.md](../../DrugExplorer/doc-backend.md) describes endpoints, data
-  flows, configuration, and troubleshooting.
-- ✅ Versioned message contracts: `BuildIndexRequested` and `DrugIngested` in
-  `src/DrugExplorer.Contracts`, covered by serialization tests
-  (`tests/DrugExplorer.Contracts.Tests`).
-- ✅ Provider-neutral interfaces (`IEmbeddingService`,
-  `IChatCompletionService`, `IVectorStore`, `IVectorIndexWriter`) in
-  `src/DrugExplorer.ProviderAbstractions`.
-
-### What remains
-
-- ❌ Correlation IDs, structured logs, and health checks for `Indexing.Service` /
-  `Indexing.Worker` independent of the monolith (currently only basic logging is
-  available).
-- ❌ Baseline latency/error metrics for comparison before and after each service
-  migration.
-- ❌ Confirmed Azure Service Bus, Azure AI Search, and Azure OpenAI cost/region
-  constraints; `local-indexing.md` currently contains only recommendations
-  ("create these manually in the Azure portal after confirming the subscription
-  and tier").
-
-### Tasks
-
-1. Add a correlation ID (for example, through `DrugExplorer.Indexing.Shared`)
-   and propagate it through `IndexingJobs` → Service Bus message → worker logs.
-2. Add a `/health` endpoint to `Indexing.Service` (SQL check) and
-   `Indexing.Worker` (Service Bus/Qdrant/Ollama check).
-3. Record baseline metrics for the monolith's `/build-vector-index` endpoint
-   (duration, `ChunksFailed`) for later comparison with the worker
-   implementation.
-
-### Exit criteria
-
-- Event contracts are agreed upon and covered by tests (✅ already complete for
-  `Contracts`).
-- Baseline latency and error metrics are available at least for indexing.
-
----
-
-## Phase 1 — Asynchronous indexing (current focus)
-
-Phase 1 is substantially implemented. The following is a detailed breakdown of
-the migration plan (section 6, Phase 1) and the implementation described in
-`local-indexing.md`.
-
-### What is complete
-
-| Plan item | Status | Details |
+| Area | Status | What exists / what is not yet verified |
 |---|---|---|
-| Extract ingestion/build-index into a worker | ✅ | `src/DrugExplorer.Indexing.Worker` reads paged records through the Catalog API, embeds through Ollama, and writes to Qdrant |
-| `BuildIndexRequested` and `DrugIngested` messages | ✅ | The worker consumes full-build requests and DrugIngested events from separate queues; both the monolith and Catalog can publish DrugIngested through transactional outboxes |
-| Idempotency | ✅ | Deterministic Qdrant point IDs plus a SQL application lock (`sp_getapplock`) serialize builds for the same job |
-| Retry with backoff | ✅ | The worker marks the job `RetryPending` and retries with an increasing delay |
-| Dead-letter handling | ✅ | On the 5th delivery, the job is marked `Failed` and the message goes to the DLQ; invalid messages go to the DLQ immediately |
-| Outbox for event publication | ✅ | `Indexing.Service` writes jobs to SQL; the Catalog writes `DrugIngested` rows in its own schema. Background publishers send messages and mark them published |
-| HTTP compatibility with the old endpoint | ✅ | The monolith's old `/api/drugs/build-vector-index` endpoint remains unchanged; the new API adds `POST /indexing/jobs` + `GET /indexing/jobs/{jobId}` |
+| Contracts and local providers | 🟡 | Versioned indexing events, provider abstractions, Ollama and Qdrant adapters, and local tests exist. Azure adapters are not implemented. |
+| Indexing API and worker | 🟡 | SQL-backed jobs/outbox, full-build and `DrugIngested` consumers, retry/DLQ handling, a report, and manual full-build DLQ replay exist. End-to-end broker behavior and migration compatibility remain to be verified. |
+| Drug Catalog | 🟡 | Search/seeding endpoints, the `DrugCatalog` schema, outbox, protected worker API, and backfill script exist. Search side effects and cutover are not yet verified against the monolith. |
+| Semantic search and RAG | 🟡 | A separate host reuses monolith logic through local provider adapters; HTTP and provider-stub tests exist. Live provider and public routing verification remain. |
+| Gateway and traffic cutover | ❌ | The old public routes still run in the monolith; routing and rollback have not been implemented. |
+| Analytics | ❓ | The older plans mention `/analytics`, but the current monolith controller has no such endpoint and the `RemoveSearchHistory` migration removes its table. Confirm actual requirements before planning any analytics service. |
+| Azure deployment | ❌ | Azure AI adapters, production identity, deployment infrastructure, and operational setup remain future work. |
 
-### What remains (specific gaps)
+Catalog and semantic search use repository-owned application and domain code;
+Catalog owns its OpenFDA client. The indexing worker reads Catalog records
+through its protected API and does not reference monolith Persistence.
+The [local indexing runbook](local-indexing.md) describes configuration and
+operational limitations. The latest local test run passed with one opt-in SQL
+integration test skipped; it did not verify live Service Bus.
 
-1. **Transitional dependency on the monolith** — the worker no longer references
-   `DrugExplorer.Persistence` or reads `dbo.Drugs`; it gets records from the
-   Catalog's protected paged HTTP API. The Catalog's search/seeding business logic
-   still reuses the monolith's `Application`, `Domain`, and `Infrastructure`
-   projects, while its database schema is service-owned. Status:
-   - ✅ Chunking logic (`DrugChunks.BuildPointId`, label-section extraction,
-     `DrugChunkType`) has been moved into `DrugExplorer.Indexing.Core` as a
-     standalone copy without a monolith reference (`IDrugRecordRepository` /
-     `DrugRecord` replaced `IMedicamentRepository` / `Drug` from
-     `Application`/`Domain`); `Indexing.Core.csproj` no longer references
-     `DrugExplorer.Application`.
-   - ✅ `DrugExplorer.DrugCatalog.Service` owns the `DrugCatalog` schema. The
-     idempotent `scripts/migrate-drugs-to-catalog.sql` backfills legacy rows.
-   - ❌ The monolith remains a legacy writer to `dbo.Drugs` until traffic and
-     ingestion are cut over; re-run the backfill before cutover to capture later
-     legacy writes.
-2. **`DrugIngested` consumer implemented; live broker verification remains** —
-   producers are in place: the monolith's
-   `MedicamentRepo.InsertAsync`/`AddRangeAsync` (called by
-   `MedicamentSeedService`, i.e. Process 1, "OpenFDA → SQL", not by
-   `DrugKnowledgeIngestionService`, which is a separate legacy ingestion
-   mechanism during search) writes a row to `DrugIngestedOutboxMessages` in the
-   same `SaveChangesAsync`; the background `DrugIngestedOutboxPublisher`
-   (`DrugExplorer.Infrastructure.Messaging`) publishes `DrugIngested` to Service
-   Bus and marks the row as published. The
-   new Catalog service also publishes its own outbox entries. Publication is
-   enabled only when
-   `ServiceBus:ConnectionString`/`ServiceBus:DrugIngestedQueueName` are set;
-   otherwise, events accumulate in the outbox. `Indexing.Worker` now consumes
-   events from its separately configured queue, retrieves matching records
-   through the Catalog's protected internal API, and refreshes deterministic
-   Qdrant points. Duplicate delivery repeats the same upserts; failures are
-   retried and eventually dead-lettered. Live Service Bus delivery, outage, and
-   DLQ behavior still require environment-level testing. Events produced by the
-   legacy monolith can only be consumed after their matching records exist in
-   the Catalog; unmatched events are dead-lettered rather than acknowledged.
-3. **Verification report** (an item from `qdrant-migration.md`): compare Catalog
-   vs. Qdrant counts, check for invalid
-   embeddings, and run sample similarity queries.
-   - ✅ Complete: `VerificationReportBuilder` (`DrugExplorer.Indexing.Core`)
-     compares the expected number of Catalog chunks with the number of Qdrant points
-     (`IVectorStore.CountAsync`), samples vectors through
-     `IVectorIndexInspector`/`QdrantVectorIndexInspector` for malformed
-     embeddings and dimension mismatches, and runs several reference similarity
-     queries. `DrugExplorer.Indexing.VerificationReport` is a CLI that prints a
-     report (text or `--json`) and returns a non-zero exit code if there is a
-     discrepancy.
-4. **Manual DLQ replay implemented** — a CLI schedules a new indexing job via the
-   SQL outbox after validating the selected message and original failed job.
-   The original remains in history. SQL behavior has an opt-in integration test;
-   live Service Bus testing remains outstanding. Automatic replay is not implemented.
-5. **No authentication** on `Indexing.Service` — it is designed for "localhost only",
-   but authentication must be added before any network access, even within a VPN.
-6. **Service Bus connection string instead of managed identity** —
-   `local-indexing.md` explicitly documents this current limitation.
-7. **No integration tests** for duplicate delivery, transient Service Bus/SQL
-   failures, poison messages, or cancellation — section 8 of the plan requires
-   these; `tests/` currently contains only unit/component tests using local
-   fakes.
-8. **No monitoring** of queue depth/age, retries, or dead letters — there is no
-   Application Insights/Azure Monitor integration.
+## Phase 1 — Verify the existing indexing slice
 
-### Phase 1 tasks (in priority order)
+### Implemented
 
-1. ✅ Extract chunking/embedding pipeline from the monolith into `Indexing.Core`
-   without references to `DrugExplorer.Application`/`Domain` — complete:
-   `Indexing.Core` contains its own `DrugRecord`, `DrugChunkType`, `DrugChunks`,
-   and `IDrugRecordRepository`. `Indexing.Worker` implements the repository
-   through the protected Catalog HTTP API.
-2. ✅ Publish and consume `DrugIngested` — the monolith's `MedicamentRepo` and
-   the Catalog service write outbox rows in the same transaction as the `Drug`
-   insert; configured publishers send the event to Service Bus. The worker now
-   consumes events from a dedicated queue, indexes matching Catalog records,
-   and upserts deterministic Qdrant points. Live Service Bus delivery and
-   failure-path integration testing remain outstanding.
-3. ✅ Implement a verification report (Catalog count vs. Qdrant count, sample
-   similarity) as a separate endpoint or CLI script — complete as a CLI tool
-   (`DrugExplorer.Indexing.VerificationReport`). This avoids adding an
-   unprotected HTTP endpoint to `Indexing.Service` (see item 5 above regarding the
-   lack of authentication) and avoids adding a transitional monolith dependency
-   solely for diagnostics.
-4. ✅ Add DLQ replay (manually triggered; automation is not required). The
-   `DrugExplorer.Indexing.DeadLetterReplay` CLI uses a SQL replay ledger and the
-   existing outbox. Live Service Bus integration testing remains outstanding.
-5. Add health checks and structured logging with correlation IDs.
-6. Write integration tests: duplicate messages, SQL/Service Bus unavailable
-   during processing, malformed message → DLQ, cancellation of a long-running
-   job, and Catalog outbox → DrugIngested consumer delivery.
-7. Switch Service Bus authentication to managed identity (relevant only for an
-   actual Azure deployment; can be deferred for a strictly local-only setup).
+- The indexing API accepts full-build jobs and publishes
+  `BuildIndexRequested` through a SQL-backed outbox; the worker reads Catalog
+  pages and indexes them using Ollama and Qdrant.
+- The Catalog can publish `DrugIngested` from its transactional outbox. The
+  worker consumes it on a separate queue, fetches Catalog records by drug key,
+  and upserts deterministic point IDs. Contract serialization, Catalog outbox
+  persistence, and worker message handling have local tests.
+- Job state, retries, DLQ handling, a Catalog/Qdrant verification CLI, and
+  manual replay for **full-build** dead letters are implemented.
 
-### Exit criteria (made specific from the plan)
+### Remaining
 
-- [x] Indexing runs in a separate worker process and does not block the API.
-- [x] Reprocessing the same job does not create duplicate points in Qdrant.
-- [x] The worker has no project reference to the monolith.
-- [x] `DrugIngested` is published and consumed by Indexing.Worker; live Service
-  Bus integration verification remains outstanding.
-- [x] A Catalog/Qdrant consistency verification report is available.
-- [ ] Integration tests cover retry/DLQ/cancellation.
-- [ ] Health checks and basic queue metrics are available.
+1. **Verify the complete flow** using the configured local dependencies and
+   Service Bus: Catalog insert → outbox → event → worker → Qdrant. Check
+   duplicate delivery and a representative dependency failure/retry or DLQ path;
+   verify actual behavior rather than assuming it from fakes. Live broker
+   verification is an explicit manual or opt-in check and must not make the
+   normal test suite depend on Azure.
+2. Verify indexing compatibility and reconciliation, including changed or
+   removed label sections, multiple records with the same drug key, and
+   duplicate events. The full-build path skips existing points, whereas the
+   event path refreshes non-empty chunks and deletes sections absent from all
+   matching records after successful indexing; do not assume a full build repairs
+   stale or removed chunks. Implement only corrections shown necessary to
+   preserve intended data, without introducing a second indexing system.
+3. Address migration-specific data safety before cutover: events from the
+   monolith can arrive before their records are in Catalog and are then
+   dead-lettered; the backfill inserts missing rows but does not update existing
+   ones. Define and verify a reconciliation/cutover procedure that prevents
+   lost or stale data and accounts for both writers and rollback.
+4. Preserve the existing `POST /api/drugs/build-vector-index` behavior until an
+   explicit compatibility decision is made. The monolith currently returns
+   completed counters synchronously; `POST /indexing/jobs` returns `202` and a
+   job ID and is **not** an equivalent public contract. Any change to that
+   client-visible behavior requires an explicit decision and client updates.
+5. Add focused tests for actual migration boundaries and failure cases not
+   already covered, including duplicate delivery, malformed messages,
+   cancellation, and recovery where applicable. Use existing tools and test
+   doubles; do not rebuild the monolith's unit-test suite.
 
----
+**Exit:** the existing indexing workflows and their intended results are
+verified across service boundaries; duplicates and failures have a safe
+recovery path; the existing public contract is preserved or a change is
+explicitly agreed.
 
-## Phase 2 — Drug Catalog and Search
+## Phase 2 — Catalog, routing, and safe cutover
 
-### Goal
+### Implemented
 
-Extract the drug catalog and OpenFDA ingestion into a separate service with its
-own schema in the shared SQL Server database, while preserving the `/search` HTTP
-contract for clients.
+- `DrugExplorer.DrugCatalog.Service` provides search and seeding endpoints,
+  reuses existing normalizer, grouping, OpenFDA, and seeding code, and owns its
+  `DrugCatalog` SQL schema.
+- Catalog search persists new OpenFDA candidates in the Catalog; the Catalog
+  outbox can emit `DrugIngested`. The worker uses protected paging and
+  drug-key lookup endpoints rather than reading the Catalog tables directly.
+- The monolith still serves its own routes and writes `dbo.Drugs`. The
+  idempotent backfill script copies missing records to the Catalog; it is not
+  an ongoing synchronization mechanism.
 
-### Current implementation
+### Remaining
 
-- 🟡 `DrugExplorer.DrugCatalog.Service` exposes the compatible
-  `GET /api/drugs/search` and `POST /api/drugs/seed-medicaments` endpoints. It
-  reuses the existing tested normalizer, grouping, OpenFDA client/mapping, and
-  seeding implementation; the API response shape and validation limits are
-  preserved.
-- ✅ Catalog records and the `DrugIngested` outbox are stored in the dedicated
-  `DrugCatalog` schema. The Catalog's `/internal/drugs` endpoint is API-key
-  protected and provides stable paging for the indexing worker.
-- ✅ The worker and verification CLI read through the Catalog API and no longer
-  reference the monolith's Persistence project.
-- ❌ The old monolith still serves its own search/seeding routes and writes to
-  `dbo.Drugs`. The Gateway/traffic cutover and retirement of those legacy writes
-  remain pending. The schema backfill script can be rerun before cutover.
+1. Compare existing search and seed request validation, response shapes,
+   errors, and side effects with the monolith. In particular, monolith search
+   triggers bounded background knowledge ingestion; Catalog search persists
+   candidates and relies on event-driven indexing instead. Verify that the
+   resulting search-to-index behavior meets the existing functional need,
+   including when publication is disabled or dependencies are unavailable.
+2. Reconcile Catalog and monolith data and implement the agreed safe cutover
+   procedure from Phase 1. Do not assume rerunning the insert-only backfill
+   captures changes to already-copied records.
+3. Introduce the simplest Gateway or routing mechanism needed to preserve the
+   public API. Compare representative responses before routing clients; keep
+   a clear rollback path. Stop legacy writes only after the data and new path
+   are reconciled.
+4. Maintain the repository-owned copies of the existing tested logic without
+   rewriting business behavior.
 
-### Prerequisites from Phase 1
+**Exit:** Catalog search and seeding preserve the agreed existing behavior,
+Catalog owns its data, and traffic can be routed and rolled back without data
+loss.
 
-- Chunking/ingestion logic must no longer live only in the monolith (see Phase 1,
-  task 1).
-- `DrugIngested` must already be published by at least one producer.
+## Phase 3 — Migrate semantic search and RAG
 
-### Tasks
+The monolith already implements semantic search and grounded answers. Reuse
+these implementations and tests as the starting point; adapt their dependencies
+and HTTP hosting to the selected service boundaries rather than rewriting the
+algorithms.
 
-1. ✅ Create a service-owned `DrugCatalog` schema and an idempotent backfill from
-   `dbo.Drugs`; move the worker to the Catalog's protected paged API.
-2. 🟡 Expose the existing search and seed behavior from
-   `DrugExplorer.DrugCatalog.Service`. Business logic is currently reused from
-   the monolith projects to avoid a second implementation; remove these project
-   references after the shared code is extracted into a neutral library.
-3. ✅ Publish `DrugIngested` from the Catalog's transactional outbox after the
-   Catalog record commit.
-4. ✅ Use a dedicated schema while SQL Server remains shared infrastructure.
-5. ❌ Route existing client traffic through the Gateway, shadow-compare responses,
-   then stop monolith writes to `dbo.Drugs`.
+### Implemented
 
-### Exit criteria
+- The semantic service hosts both routes, adapts the local providers to the
+  existing search and RAG implementations, and has HTTP-level tests using stubs.
+- The service builds against repository-owned application/domain code and does
+  not call the monolith API.
 
-- `/search` behavior matches the monolith's response contract.
-- The Catalog service owns the `DrugCatalog` schema; no other component writes
-  directly to its `Drugs` table.
-- After traffic cutover, `DrugIngested` is published by the Catalog rather than
-  by the monolith.
+### Remaining
 
----
+1. Verify the existing `/api/drugs/semantic-search` and
+   `/api/drugs/custom-question` contracts, validation, result mapping, and
+   errors. Route through the selected public entry point.
+2. Preserve semantic grouping by `DrugKey`, best-chunk selection, RAG's
+   similarity threshold (`0.35`), source attribution, and no-context fallback.
+3. Keep request/response calls synchronous over HTTP where services are
+   separate. Start with the simplest viable deployment; split RAG from semantic
+   search only when independent ownership, deployment, or scaling justifies it.
+4. Verify integration with the existing local vector/AI adapters and add
+   targeted contract and end-to-end checks for migrated boundaries.
 
-## Phase 3 — Semantic Search and RAG
+**Exit:** the existing semantic-search and RAG behavior is available through
+the public API and verified against the monolith.
 
-### Goal
+## Phase 4 — Retirement and optional analytics
 
-Extract query embedding and vector retrieval (Semantic Search) and, if there is a
-separate scaling need, answer generation (RAG Answering). Both remain synchronous
-HTTP services, not Service Bus flows, because the client needs an immediate
-response.
+1. After each capability is verified and traffic is safely routed, retire only
+   its obsolete monolith path. Reconcile data and retain an appropriate rollback
+   path until retirement is safe.
+2. Confirm whether an analytics capability is actually required. The current
+   monolith controller does not expose `/analytics`, despite older
+   documentation. If it is required, first identify its real source and
+   expected behavior; only then choose an implementation. Event-driven
+   projections, extra event types, and a separate Analytics service are not
+   automatic migration requirements.
 
-### Tasks
+**Exit:** agreed existing functionality remains available after migration, and
+obsolete paths are removed only when their data and traffic are safely handled.
 
-1. Extract `ISemanticSearchService` into a separate service with a stable HTTP
-   contract; preserve grouping by `DrugKey` and the "best chunk per drug" logic.
-2. Decide whether RAG needs to be a separate service or can call Semantic Search
-   over HTTP from the same process as the Catalog/Gateway. The criterion is
-   whether deployment/scaling needs are independent.
-3. Preserve the `similarity >= 0.35` threshold and RAG fallback behavior when no
-   context is available (do not hallucinate).
-4. Add timeouts, cancellation, and dependency health checks (Qdrant/Ollama, then
-   Azure AI Search/Azure OpenAI).
-5. Add Azure adapters for `IVectorStore`/`IEmbeddingService`/
-   `IChatCompletionService` at this phase or later. Per the plan, this is a
-   separate task that does not block running services locally.
+## Operational and Azure readiness
 
-### Exit criteria
+Apply the minimum appropriate to the stage, rather than blocking local
+functional migration on a full production platform:
 
-- API compatibility and grounding behavior are confirmed by integration tests.
-- Semantic Search and RAG do not depend on Catalog internals (only through APIs).
+- **Local verification:** use existing logs, job status, runbook, and
+  verification tools. Add focused diagnostics where they are needed to identify
+  failures; do not add a worker HTTP server solely to expose a health endpoint.
+- **Before network exposure or cutover:** secure the currently unauthenticated
+  Indexing API and service-to-service traffic, protect secrets, provide
+  appropriate health/readiness checks, failure visibility, and a tested
+  recovery/rollback procedure.
+- **Before Azure deployment:** implement the required Azure OpenAI and Azure AI
+  Search adapters, validate provider mappings and behavior, and choose
+  appropriate identity, least-privilege access, infrastructure provisioning,
+  monitoring, and deployment automation. Confirm region, quotas, and cost.
+  Managed identity, Key Vault, Bicep/Terraform, and Azure Monitor are deployment
+  choices to apply as appropriate, not prerequisites for local migration.
+- Baseline performance measurements, distributed tracing, automated DLQ
+  replay, extra event types, and separate per-service pipelines are useful only
+  when justified by deployment or operational requirements. Do not build them
+  merely to satisfy a service count or a checklist.
 
----
+## Next step
 
-## Phase 4 — Analytics and monolith retirement
-
-### Goal
-
-Build analytics read models from events (`SearchCompleted`,
-`RagAnswerCompleted`, `SeedingCompleted`), then gradually retire the corresponding
-monolith paths.
-
-### Tasks
-
-1. Add publication of `SearchCompleted`/`RagAnswerCompleted` from the new
-   services (Catalog/Semantic Search/RAG) through a topic with an Analytics
-   subscription.
-2. Implement an Analytics service that builds projections from these events
-   without a synchronous dependency on user-facing requests.
-3. Compare the projections with the monolith's current `/analytics` endpoint.
-4. Gradually shift traffic (feature flag / partial rollout), monitor errors and
-   latency, and keep a rollback path.
-5. Remove obsolete monolith paths only after data and traffic have been
-   reconciled.
-
-### Exit criteria
-
-- Each extracted service can be deployed independently and is observable
-  (metrics/logs/tracing).
-- Old monolith paths are retired without loss of data or functionality.
-
----
-
-## Cross-cutting infrastructure (needed by Phases 2–4; does not block Phase 1)
-
-- Azure AI Search / Azure OpenAI adapters behind the existing interfaces.
-- Azure Key Vault + managed identity instead of connection strings.
-- Application Insights / Azure Monitor: tracing, dependency telemetry, alerts.
-- Bicep/Terraform for Service Bus, SQL, AI Search, OpenAI, identities, and
-  networking.
-- CI/CD per service: health probes, resource limits, rollout/rollback.
+Continue replacing the remaining monolith functionality and dependencies,
+including public routing and indexing-contract compatibility. Live
+Catalog → `DrugIngested` → worker → Qdrant verification and recovery checks,
+Azure Service Bus creation, and Azure deployment are deferred to the final
+stage; they remain required before cutover. Resolve data and rollback risks
+before retiring the old path.
 
 ## References
 
-- [Migration plan](microservices-architecture-plan.md) — the source plan from
-  which these phases were derived.
-- [Architecture diagrams](microservices-architecture-diagrams.md) — target and
-  current diagrams.
-- [Local indexing](local-indexing.md) — actual implementation and Phase 1
-  limitations.
-- [Azure Service Bus guide](microservices-azure-service-bus-guide.md) —
-  publisher/consumer examples.
-- [Quick reference](MICROSERVICES-QUICK-REFERENCE.md) — concise overview.
+- [Migration and target architecture](microservices-architecture-plan.md)
+- [Local indexing setup and limitations](local-indexing.md)
+- [Current monolith behavior](../../DrugExplorer/doc-backend.md) — verify older
+  documentation against current source where they differ.
+- [Architecture diagrams](microservices-architecture-diagrams.md)
+- [Azure Service Bus guide](microservices-azure-service-bus-guide.md)
+- [Quick reference](MICROSERVICES-QUICK-REFERENCE.md)
