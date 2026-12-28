@@ -20,9 +20,11 @@ This repository contains the incremental microservices implementation for DrugEx
 
 Qdrant and Ollama are local-only. Tests run locally and must not require live Azure services. Azure adapters are planned; the documentation distinguishes this target from the current backend implementation.
 
-## GitHub Actions and deployments
+## Deployment direction
 
-Keep the services in this repository initially, with independent CI/CD workflows per service. Azure infrastructure and shared platform resources should be defined as code alongside the service deployment configuration.
+The services currently build from one solution in this repository. Independent
+CI/CD workflows, Azure infrastructure, and production deployments are future
+work; this repository does not yet provision or deploy the services to Azure.
 
 ## Current solution
 

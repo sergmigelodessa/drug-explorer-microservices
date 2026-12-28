@@ -57,7 +57,33 @@ flowchart LR
 
 Search and RAG remain synchronous HTTP requests where callers need immediate responses. Service Bus carries asynchronous indexing commands and events for downstream consumers such as Analytics.
 
-## 3. Local test topology
+This diagram is the proposed target, not the current runtime: semantic search
+and RAG currently share one Semantic host, and Analytics events/service are not
+implemented. The current Gateway routes to that single host and falls back to
+the monolith for other drug routes; see the local topology below.
+
+## 3. Current local implementation topology
+
+```text
+Client -> Gateway (port 5070)
+├── /api/drugs/search, /api/drugs/seed-medicaments -> Catalog (port 5050)
+├── /api/drugs/semantic-search, /api/drugs/custom-question -> Semantic (port 5060)
+└── other /api/drugs/* -> legacy monolith (port 5034)
+
+Catalog -> SQL Server (DrugCatalog schema) -> optional outbox -> Service Bus: drug-ingested
+Indexing API (port 5040) -> SQL Server (indexing job state/outbox) -> Service Bus: index-builds
+Service Bus -> Indexing Worker -> protected Catalog HTTP API
+                         ├── Ollama (embeddings)
+                         └── Qdrant (drug_chunks collection)
+Semantic -> Ollama and Qdrant
+```
+
+The two queues carry different contracts and are consumed separately. The
+Gateway is a local proxy with a monolith fallback, not a traffic-cutover
+mechanism or shadow-traffic setup. Automated tests use stubs and do not prove
+live Service Bus, SQL, Ollama, or Qdrant integration.
+
+## 4. Local runtime dependencies
 
 ```text
 Drug Catalog API / Indexing API / worker processes
@@ -67,12 +93,14 @@ Drug Catalog API / Indexing API / worker processes
 │   └── Chat model
 └── Qdrant
     └── drug_chunks collection
-
-Automated and integration tests run locally.
-No live Azure AI Search or Azure OpenAI dependency is required by the test suite.
 ```
 
-## 4. Azure deployment topology
+This shows local service dependencies, not what each automated test starts.
+Tests primarily use unit fakes and HTTP stubs; live SQL, Service Bus, Ollama,
+and Qdrant integration checks are separate. No live Azure AI Search or Azure
+OpenAI dependency is required by the test suite.
+
+## 5. Proposed Azure deployment topology
 
 ```text
 Azure
@@ -87,7 +115,7 @@ Azure
 Qdrant and Ollama are not deployed to Azure.
 ```
 
-## 5. Migration sequence
+## 6. Migration sequence
 
 ```text
 Current layered backend
@@ -111,4 +139,8 @@ Extract catalog/search, semantic search, and RAG as justified
 Later: implement Azure AI adapters and deploy to Azure
 ```
 
-The first local indexing API/worker and its Azure Service Bus queue integration are implemented; the other services and Azure AI adapters shown above remain planned. See [local indexing](local-indexing.md) for the actual runtime and limitations. Test suites remain local and should use local dependencies or test doubles rather than deployed Azure services.
+Catalog, Indexing API/Worker, Semantic host, local Gateway, and local
+Ollama/Qdrant adapters are implemented. The Azure topology above is a target,
+not a description of deployed infrastructure. Azure AI adapters, provisioning,
+live integration verification, and safe traffic cutover remain outstanding.
+See [local indexing](local-indexing.md) for runtime setup and limitations.

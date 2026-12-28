@@ -120,7 +120,9 @@ Qdrant point IDs are deterministic (derived from `DrugKey` + `ChunkType`), so re
 - On the 5th delivery attempt the job is marked `Failed` and the message is dead-lettered with reason `IndexingFailed`.
 - A structurally invalid message (wrong schema version, mismatched IDs, bad JSON) is dead-lettered immediately with reason `InvalidContract`, without retrying.
 - The message is completed only after the SQL job row is marked `Completed` — never before the database write succeeds.
-- There is currently no automated dead-letter replay; see the open gap in [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md#phase-1--asynchronous-indexing-current-focus).
+- A manual CLI can inspect and replay selected failed full-build dead letters.
+  It schedules a new job through the SQL outbox; it is not automatic replay and
+  does not support `DrugIngested` event dead letters. See [local indexing](local-indexing.md#manual-dead-letter-replay).
 
 ### 1.6 Configuration
 

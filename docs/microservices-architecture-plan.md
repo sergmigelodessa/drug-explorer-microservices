@@ -12,11 +12,47 @@ The backend is a layered .NET application:
 
 The existing backend uses application interfaces such as `IEmbeddingService`, `IAIModelClientService`, `IVectorStore`, and `IVectorIndexWriter` as provider boundaries. In this microservices repository, the provider abstractions are `IEmbeddingService`, `IChatCompletionService`, `IVectorStore`, and `IVectorIndexWriter`. Qdrant and Ollama are for local development and local testing only; they are not Azure deployment targets.
 
-The main capabilities are drug search and ingestion, semantic search, RAG answers, vector-index building, medicament seeding, and analytics. The current API is `DrugsController`; it exposes search, semantic search, custom-question, seed-medicaments, and build-vector-index endpoints.
+The monolith's current `DrugsController` exposes search, semantic search,
+custom-question, seed-medicaments, and build-vector-index endpoints. Analytics
+appears in older target documents, but the current controller has no analytics
+route; no Analytics service is implemented.
 
-### Current repository implementation
+### Implemented in this repository
 
-The new repository contains versioned `BuildIndexRequested` and `DrugIngested` contracts, provider-neutral abstractions, local Ollama embedding/chat adapters, and local Qdrant indexing/search adapters. `DrugExplorer.Providers.DependencyInjection` reads `Providers:VectorStore` and `Providers:Ai` and currently registers only `Qdrant` and `Ollama`. `DrugExplorer.DrugCatalog.Service` exposes search/seeding endpoints, owns a dedicated `DrugCatalog` SQL schema, and publishes `DrugIngested` through an outbox. The indexing API and worker use Azure Service Bus and SQL-backed job/outbox state; the worker reads catalog records through the Catalog API rather than querying the monolith database. `DrugExplorer.Semantic.Service` hosts semantic search and RAG. The required existing application/domain code now lives in `DrugExplorer.Shared`, and Catalog owns its copied OpenFDA client; these services no longer reference monolith projects. See [local indexing](local-indexing.md) for setup, backfill, and current cutover limitations. Azure AI provider adapters, public routing, and automated provisioning are not implemented yet.
+The following is the current code, not the target architecture:
+
+- `DrugExplorer.Gateway.Service` is a local YARP reverse proxy. It forwards
+  `GET /api/drugs/search` and `POST /api/drugs/seed-medicaments` to Catalog;
+  `GET /api/drugs/semantic-search` and `POST /api/drugs/custom-question` to the
+  Semantic host; and other `/api/drugs/*` routes, including
+  `POST /api/drugs/build-vector-index`, to the legacy monolith. It does not
+  expose the Indexing API's `/indexing/jobs` routes.
+- `DrugExplorer.DrugCatalog.Service` owns a `DrugCatalog` SQL schema, serves
+  search/seeding endpoints, and can publish versioned `DrugIngested` events
+  from a SQL outbox. Its protected internal API serves Catalog records to the
+  worker. A backfill script copies missing monolith records; it is not ongoing
+  synchronization.
+- `DrugExplorer.Semantic.Service` hosts both semantic search and RAG endpoints
+  in one process. It uses repository-owned application/domain logic and the
+  local Ollama/Qdrant adapters.
+- `DrugExplorer.Indexing.Service` accepts full-build jobs at
+  `POST /indexing/jobs`, persists job/outbox state in SQL, publishes
+  `BuildIndexRequested`, and serves job status. `DrugExplorer.Indexing.Worker`
+  consumes `BuildIndexRequested` and `DrugIngested` from separate Service Bus
+  queues, reads Catalog through its protected API, and writes vectors to Qdrant.
+  The worker also includes retry/DLQ handling; a CLI supports manual replay of
+  full-build dead letters.
+- `DrugExplorer.Indexing.VerificationReport` compares expected Catalog chunks
+  with Qdrant and checks sampled vector health. Provider-neutral interfaces,
+  versioned event contracts, and repository-owned shared application/domain
+  code are also present.
+
+The Gateway's tests prove route selection against stub downstreams, not
+compatibility through live services or readiness of a cutover. Service Bus,
+SQL, Ollama, and Qdrant integration still needs live verification. Azure AI
+Search/Azure OpenAI adapters, Azure deployment automation, and Analytics are
+not implemented. See [the development plan](DEVELOPMENT-PLAN.md) and
+[local indexing](local-indexing.md) for status and limitations.
 
 ## 2. Target architecture
 
@@ -92,7 +128,9 @@ Message handling requirements:
 1. Extract the existing background ingestion and vector-index build workflows into a worker process.
 2. Add `BuildIndexRequested` and `DrugIngested` messages, initially using a single queue or topic/subscription as required by consumers.
 3. Implement idempotency, retries, dead-letter handling, and an outbox where database updates publish events.
-4. Keep current HTTP endpoints as compatibility adapters that submit work and return a job identifier/status where needed.
+4. Add job/status endpoints for asynchronous builds without silently changing
+   the existing synchronous build endpoint's response contract; decide and
+   document any compatibility change before making it.
 
 **Exit criteria:** indexing can be monitored, retried, and replayed without duplicate or inconsistent data.
 
@@ -154,6 +192,13 @@ Message handling requirements:
 | Provider behavior differs between local and Azure | Keep provider adapters behind stable interfaces; test mapping, ranking, and error behavior locally |
 | Azure AI services are unavailable or misconfigured | Timeouts, health checks, bounded retries, and explicit degraded behavior |
 
-## 10. Recommended first milestone
+## 10. Current state and next milestone
 
-Complete and verify the first vertical slice locally: run vector indexing in a worker, publish indexing requests through Azure Service Bus, and use Qdrant/Ollama locally. Verify idempotent processing, retry/dead-letter behavior, local provider behavior, observability, and compatibility with the current API. Continue building and running the required services locally before implementing Azure AI Search/Azure OpenAI adapters or deploying the services. Do not make the test suite depend on live Azure services.
+The first local indexing slice, Catalog, Semantic host, and Gateway are
+implemented. Their unit/component tests do not establish live broker/provider
+behavior, public API compatibility, data reconciliation, or safe cutover. The
+next milestone is to compare migrated responses and side effects with the
+monolith, define and verify data reconciliation and rollback, and complete
+representative live indexing checks before routing clients or retiring legacy
+writes. Azure AI adapters and Azure deployment remain later work. Do not make
+the normal test suite depend on deployed Azure services.
