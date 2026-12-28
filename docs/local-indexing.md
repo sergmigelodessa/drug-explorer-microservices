@@ -20,12 +20,11 @@ resources.
    publish pending jobs.
 3. `Indexing Worker` receives the message, requests drug pages from
    `DrugExplorer.DrugCatalog.Service` using the protected internal API, obtains
-   embeddings through Ollama, and writes missing points to Qdrant. The
-   chunk-generation logic and stable identifiers are reused from the existing
-   backend. The worker no longer reads the monolith's database directly.
+   embeddings through Ollama, and writes missing points to Qdrant.    The chunk-generation logic and stable identifiers are owned by this
+   repository; the worker reads records only through the protected Catalog API.
 4. The status and final counters are available through
-   `GET /indexing/jobs/{jobId}`. The old synchronous
-   `/api/drugs/build-vector-index` endpoint remains unchanged.
+   `GET /indexing/jobs/{jobId}`. The Gateway does not expose `/indexing/jobs`
+   unless that route is explicitly configured.
 
 ### Reliability and current limitations
 
@@ -34,8 +33,7 @@ Service Bus happens separately. If the API crashes between sending and marking t
 job as published, the message may be sent again with the same `MessageId`. The
 worker checks the job status, and Qdrant points have deterministic identifiers.
 The SQL application lock serializes builds started by this worker, even after
-redelivery. Do not run the old indexing endpoint at the same time: it does not use
-this lock.
+redelivery.
 
 On failure, the worker logs the error, marks the job `RetryPending`, and retries
 processing with an increasing delay. On the fifth delivery, it marks the job
@@ -63,10 +61,9 @@ endpoint are not implemented.
 
 ## Prerequisites
 
-- .NET 10 SDK. The required Catalog and semantic application code is owned by
-  this repository; building the services does not require the monolith source.
-- A local SQL Server database with the existing backend migrations applied.
-  The Catalog service creates its own `DrugCatalog` schema on startup.
+- .NET 10 SDK. All required service projects are in this repository.
+- A local SQL Server database. The Catalog service creates its own
+  `DrugCatalog` schema on startup.
 - A local Catalog API key shared by the Catalog service, indexing worker, and
   verification report. Supply it through `DrugCatalog__InternalApiKey`; do not
   commit it or share it in chat.
@@ -107,18 +104,6 @@ charges; this repository does not deploy them.
 
 Run commands from the `DrugExplorer.Microservices` directory in PowerShell. The
 Catalog schema and outbox are initialized by `DrugExplorer.DrugCatalog.Service`.
-After starting that service for the first time, backfill existing `dbo.Drugs`
-records into the new schema with the idempotent script:
-
-```powershell
-sqlcmd -S localhost -d <database-name> -E -C -b -i .\scripts\migrate-drugs-to-catalog.sql
-```
-
-Run this before using Catalog search/seeding or starting indexing. The script
-copies records by ID, skips duplicate OpenFDA IDs, and leaves the monolith's
-`dbo.Drugs` table unchanged. It is safe to rerun before cutover to copy any
-additional legacy rows.
-
 Create the indexing jobs table in the same SQL Server database:
 
 ```powershell
@@ -129,8 +114,8 @@ This example uses Windows authentication and trusts the local SQL certificate.
 Substitute your server and authentication method. The script creates only
 `dbo.IndexingJobs`; if you do not have DDL permissions, ask an administrator to
 apply it. The Catalog connection and indexing job connection should point to the
-same local database for this setup. The applications do not run the monolith's
-migrations or apply the backfill script automatically.
+same local database for this setup. The applications do not apply the optional
+import script automatically.
 
 Before starting, set the following variables in the Catalog service window:
 

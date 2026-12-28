@@ -3,9 +3,7 @@ using System.Text;
 
 namespace DrugExplorer.Indexing.Core;
 
-// Self-owned copy of the monolith's DrugExplorer.Application.Services.DrugChunks.
-// Key/id derivation rules must stay in sync with the monolith's implementation so
-// that point ids remain stable while both still index the same underlying data.
+// Owns stable drug-key and point-ID derivation for the indexing pipeline.
 public static class DrugChunks
 {
     // Normalized "generic|brand" identity; empty when both names are missing.

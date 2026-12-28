@@ -36,14 +36,15 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 - Implemented: versioned `BuildIndexRequested` and `DrugIngested` contracts; provider abstractions; Ollama embedding/chat adapters; Qdrant index writing, counting, and search.
 - Implemented: configuration-based DI selection through `Providers:VectorStore` and `Providers:Ai`, currently supporting only `Qdrant` and `Ollama`.
 - Implemented: `DrugExplorer.DrugCatalog.Service` exposes `/api/drugs/search` and `/api/drugs/seed-medicaments`, owns a dedicated `DrugCatalog` SQL schema, and writes versioned `DrugIngested` events to its transactional outbox.
-- Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker now reads drug pages from the Catalog service rather than the monolith's database.
+- Implemented: local indexing API and worker, SQL-backed job/outbox state, and an Azure Service Bus queue sender/consumer. The worker reads drug pages through the Catalog API.
 - Implemented: the Semantic host serves semantic search and RAG together; it is not split into separate deployments.
 - Implemented: a read-only verification report (`DrugExplorer.Indexing.VerificationReport` CLI, backed by `VerificationReportBuilder`) comparing Catalog-derived chunk counts to Qdrant, sampling vectors for malformed/mis-dimensioned embeddings, and running sample similarity queries.
 - Implemented: a manual CLI for inspecting and replaying selected failed full-build dead letters. `DrugIngested` event dead letters do not have a replay workflow.
-- Transitional: Catalog and indexing services reuse tested search, seeding, OpenFDA, and domain code from the existing backend. Existing monolith routes/data remain available until traffic cutover; run `scripts/migrate-drugs-to-catalog.sql` to backfill the Catalog schema.
+- Transitional: Catalog and indexing services contain repository-owned
+  application/domain code. The optional one-time import script does not
+  synchronize later changes or add a runtime dependency.
 - Implemented locally: a YARP gateway routes Catalog and semantic endpoints to
-  their services and other drug routes to the monolith. Cutover and rollback
-  have not been verified.
+  their services; all unconfigured paths return 404.
 - Not implemented yet: Azure AI Search/Azure OpenAI adapters, an Analytics host,
   and automated Azure provisioning.
 - The full solution can be tested locally with `dotnet test .\DrugExplorer.Microservices.sln --no-restore`.
@@ -82,10 +83,8 @@ Keep both provider sets behind application interfaces. Qdrant and Ollama are loc
 
 ## Next milestone
 
-The local Gateway routing is implemented and tested with stubs; it does not
-provide shadow traffic. Next, compare Catalog and Semantic responses/side
-effects with the monolith, reconcile Catalog data safely, and verify live
-Catalog → outbox → `DrugIngested` → worker → Qdrant delivery and recovery before
-any client cutover or legacy-write retirement. Follow
+The local Gateway routing is implemented and tested with stubs. Next, verify
+Catalog → outbox → `DrugIngested` → worker → Qdrant delivery and recovery, then
+exercise the full-build job API and Semantic host with local providers. Follow
 [DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md) for the current phase and exit
 criteria.

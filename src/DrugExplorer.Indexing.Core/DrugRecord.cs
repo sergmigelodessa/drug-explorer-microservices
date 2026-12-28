@@ -1,7 +1,6 @@
 namespace DrugExplorer.Indexing.Core;
 
-// Minimal, self-owned projection of the fields a drug record needs for indexing.
-// Intentionally decoupled from the monolith's DrugExplorer.Domain.Entities.Drug.
+// Minimal projection of the fields a drug record needs for indexing.
 public sealed record DrugRecord(
     Guid Id,
     string? GenericName,

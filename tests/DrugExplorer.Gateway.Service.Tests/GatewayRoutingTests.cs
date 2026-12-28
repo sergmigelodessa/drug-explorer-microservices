@@ -61,15 +61,15 @@ public sealed class GatewayRoutingTests
     }
 
     [TestMethod]
-    public async Task NotYetMigratedDrugsRouteFallsBackToLegacyMonolith()
+    public async Task UnconfiguredDrugsRouteReturnsNotFound()
     {
         await using var fixture = await GatewayFixture.StartAsync();
 
         using var response = await fixture.Client.PostAsync("/api/drugs/build-vector-index", content: null);
 
-        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        Assert.AreEqual("legacy", await response.Content.ReadAsStringAsync());
-        Assert.AreEqual("POST /api/drugs/build-vector-index", fixture.Legacy.LastRequest);
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.IsNull(fixture.Catalog.LastRequest);
+        Assert.IsNull(fixture.Semantic.LastRequest);
     }
 
     [TestMethod]
@@ -84,7 +84,6 @@ public sealed class GatewayRoutingTests
         Assert.AreEqual("healthy", body.GetProperty("status").GetString());
         Assert.IsNull(fixture.Catalog.LastRequest);
         Assert.IsNull(fixture.Semantic.LastRequest);
-        Assert.IsNull(fixture.Legacy.LastRequest);
     }
 
     [TestMethod]
@@ -130,33 +129,30 @@ public sealed class GatewayRoutingTests
     }
 
     private sealed class GatewayFixture(
-        WebApplication gateway, HttpClient client, DownstreamStub catalog, DownstreamStub semantic, DownstreamStub legacy)
+        WebApplication gateway, HttpClient client, DownstreamStub catalog, DownstreamStub semantic)
         : IAsyncDisposable
     {
         public HttpClient Client { get; } = client;
         public DownstreamStub Catalog { get; } = catalog;
         public DownstreamStub Semantic { get; } = semantic;
-        public DownstreamStub Legacy { get; } = legacy;
 
         public static async Task<GatewayFixture> StartAsync()
         {
             var catalog = await DownstreamStub.StartAsync("catalog");
             var semantic = await DownstreamStub.StartAsync("semantic");
-            var legacy = await DownstreamStub.StartAsync("legacy");
 
             var app = Program.CreateApp(
                 ["--urls", "http://127.0.0.1:0"],
                 configureConfiguration: config => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ReverseProxy:Clusters:catalog:Destinations:destination1:Address"] = catalog.Address,
-                    ["ReverseProxy:Clusters:semantic:Destinations:destination1:Address"] = semantic.Address,
-                    ["ReverseProxy:Clusters:legacy:Destinations:destination1:Address"] = legacy.Address
+                    ["ReverseProxy:Clusters:semantic:Destinations:destination1:Address"] = semantic.Address
                 }));
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>()
                 .Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             var client = new HttpClient { BaseAddress = new Uri(address) };
-            return new GatewayFixture(app, client, catalog, semantic, legacy);
+            return new GatewayFixture(app, client, catalog, semantic);
         }
 
         public async ValueTask DisposeAsync()
@@ -165,7 +161,6 @@ public sealed class GatewayRoutingTests
             await gateway.DisposeAsync();
             await Catalog.DisposeAsync();
             await Semantic.DisposeAsync();
-            await Legacy.DisposeAsync();
         }
     }
 }

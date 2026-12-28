@@ -1,7 +1,6 @@
 namespace DrugExplorer.Indexing.Core;
 
-// Mirrors DrugExplorer.Domain.Enums.DrugChunkType from the monolith. Kept as an
-// independent copy so Indexing.Core does not reference the monolith.
+// Stable section names used when producing deterministic vector point IDs.
 public enum DrugChunkType
 {
     Purpose,

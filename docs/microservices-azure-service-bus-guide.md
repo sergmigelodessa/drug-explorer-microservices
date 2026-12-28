@@ -50,7 +50,7 @@ public sealed record DrugIngested
 }
 ```
 
-> `DrugIngested` is produced by `DrugExplorer.DrugCatalog.Service` through its SQL outbox and consumed by `DrugExplorer.Indexing.Worker` from a dedicated queue. The worker fetches matching records through the protected Catalog API and refreshes their deterministic Qdrant points. Do not send it to the `index-builds` queue, whose consumer expects `BuildIndexRequested`. Legacy monolith events are dead-lettered if the matching record is not in Catalog.
+> `DrugIngested` is produced by `DrugExplorer.DrugCatalog.Service` through its SQL outbox and consumed by `DrugExplorer.Indexing.Worker` from a dedicated queue. The worker fetches matching records through the protected Catalog API and refreshes their deterministic Qdrant points. Do not send it to the `index-builds` queue, whose consumer expects `BuildIndexRequested`. An event for a record not yet in Catalog is dead-lettered.
 
 ### 1.3 Publishing: SQL outbox, not a generic event publisher
 
@@ -131,7 +131,7 @@ Matches `src/DrugExplorer.Indexing.Service/appsettings.json` and `src/DrugExplor
 ```json
 {
   "ConnectionStrings": {
-    "Indexing": "<SQL connection string, same database as the monolith's Drugs table>"
+    "Indexing": "<SQL connection string for the local Catalog/indexing database>"
   },
   "ServiceBus": {
     "ConnectionString": "<Service Bus namespace connection string>",

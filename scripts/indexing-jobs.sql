@@ -1,4 +1,4 @@
--- Apply once to the same local SQL Server database that contains dbo.Drugs.
+-- Apply once to the local SQL Server database used by the Indexing API and worker.
 IF OBJECT_ID(N'dbo.IndexingJobs', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.IndexingJobs (
